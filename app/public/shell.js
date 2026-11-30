@@ -105,6 +105,31 @@ function formatDate(value) {
   }).format(date);
 }
 
+function formatRiskDay(value) {
+  if (!value) return '/';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '/';
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(date);
+}
+
+function formatRiskDateTime(value) {
+  if (!value) return '/';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '/';
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(date);
+  const get = name => parts.find(part => part.type === name)?.value || '';
+  return get('year') + '-' + get('month') + '-' + get('day') + ' ' + get('hour') + ':' + get('minute');
+}
+
+function riskNoteValues(note) {
+  const values = { '风险原因': '/', '预估延期时间': '/', '所需协助': '/' };
+  for (const line of String(note || '').split(/\r?\n/)) {
+    const index = line.indexOf('：');
+    if (index > 0 && Object.hasOwn(values, line.slice(0, index))) values[line.slice(0, index)] = line.slice(index + 1).trim() || '/';
+  }
+  return Object.values(values).join(' · ');
+}
+
 function formatDay(value) {
   if (!value) return '日期未配置';
   const date = new Date(value);
@@ -793,7 +818,7 @@ async function renderAction(current, view) {
   const risk = section('风险关注');risk.classList.add('action-risk-section');
   const riskGroups=riskSummary.groups.filter(g=>['high','watch'].includes(g.level));
   const riskHead=risk.firstElementChild,copy=node('div','risk-head-copy');
-  copy.append(node('h2','section-title','风险关注'),node('div','note','按高风险、需关注、正常形成视觉层级；当前只展开存在风险核心专业子单的需求'));
+  copy.append(node('h2','section-title','风险关注'));
   const legend=node('div','risk-legend');legend.append(node('span','pill red','高风险'),node('span','pill amber','需关注'),node('span','pill green','正常'));copy.append(legend);
   riskHead.replaceChildren(copy,node('span','pill red risk-section-count',failed?'总数未知':riskGroups.length+' 个需求 · '+riskSummary.riskItems.length+' 张工单'));
   if(riskSummary.unknown)risk.append(node('p','note',riskSummary.unknown+' 张核心专业子单风险未知，保留有效反馈与提交时间；暂不自动判断本轮未反馈。'));
@@ -802,12 +827,20 @@ async function renderAction(current, view) {
     const summary=node('summary'),title=node('div','risk-group-title');title.append(riskPill(group),node('strong',null,group.title||'所属需求待核对'));
     summary.append(title,node('div','risk-meta',group.version.displayName));detail.append(summary);
     const rows=group.items.filter(i=>['high','watch'].includes(i.risk?.level)).map(item=>{
-      const row=node('tr'),identity=node('td');identity.append(link(item.title,taskHash(item.version.id,0,item.sourceTaskId),'row-link'),riskPill(item.risk));
-      const progress=node('td');progress.append(node('div',null,feedbackSummary(item)));
-      const reason=node('td');reason.append(node('div',null,item.risk.reason),node('div','risk-feedback-note',item.risk.feedback?.note||''));
-      row.append(identity,node('td',null,item.executorName||'身份待核对'),node('td',null,item.rawStatus||'状态未知'),progress,node('td',null,formatDate(item.plannedDueAt)),reason);return row;
+      const feedback=item.risk.feedback||{};
+      const row=node('tr'),identity=node('td');identity.append(link(item.title,taskHash(item.version.id,0,item.sourceTaskId),'row-link'));
+      row.append(identity,
+        node('td',null,item.executorName||'身份待核对'),
+        node('td',null,item.rawStatus||'状态未知'),
+        node('td',null,feedback.progressPercent==null?'/':feedback.progressPercent+'%'),
+        node('td',null,item.timeProgressPercent==null?'／':Number(item.timeProgressPercent.toFixed(1))+'%'),
+        node('td',null,formatRiskDay(item.plannedDueAt)),
+        node('td',null,feedback.situation||'/'),
+        node('td','risk-feedback-note',riskNoteValues(feedback.note)),
+        node('td',null,formatRiskDateTime(feedback.submittedAt)));
+      return row;
     });
-    detail.append(buildTable('风险核心专业子单',['工单','执行者','状态','反馈进度 / 提交时计划','截止时间','风险原因 / 所需协助'],rows,''));risk.append(detail);
+    detail.append(buildTable('风险核心专业子单',['任务','执行者','TB状态','反馈进度','时间进度','截止时间','风险情况','风险备注','反馈时间'],rows,''));risk.append(detail);
   }
   if(!riskSummary.riskItems.length)risk.append(emptyCard(failed?'风险信息读取不完整，不能判断为零。':riskSummary.unknown?'已知范围暂无风险工单，其余工单风险未知。':'当前范围暂无已知高风险或需关注工单。'));
   main.append(risk);
@@ -852,13 +885,11 @@ async function renderAction(current, view) {
   if (!dueSoon.length) timeline.append(emptyCard(failed ? '到期信息读取不完整。' : unknownDue ? '可判断的工单中暂无三日内到期，其余工单到期未知。' : '当前范围暂无三日内到期核心专业子单。'));
   dueCard.append(timeline);
   const executors = section('风险工单执行人');executors.classList.add('action-risk-section');
-  executors.append(node('p','note','按风险核心专业子单的实际执行者汇总，不排名、不评分。'));
   for(const owner of riskSummary.owners){
-    const card=node('details','action-risk-owner'),head=node('summary');
-    const name=node('div','owner-name');name.append(node('span','avatar',Array.from(owner.name)[0]||'?'),node('strong',null,owner.name));head.append(name);
-    const signals=node('div','action-owner-signals');for(const [label,count,tone] of [['风险',owner.items.length,'amber'],['逾期',owner.all.filter(i=>i.due?.overdue).length,'red'],['三日内',owner.all.filter(i=>i.due?.dueSoon).length,'blue']])signals.append(node('span','pill '+tone,count+' '+label));head.append(signals);
-    card.append(head);
-    for(const item of owner.items)card.append(link(item.title,taskHash(item.version.id,0,item.sourceTaskId),'owner-task-link'));executors.append(card);
+    const card=node('div','action-risk-owner'),head=node('div','owner-summary');
+    head.append(node('strong',null,owner.name));
+    const signals=node('div','action-owner-signals');for(const [label,count,tone] of [['风险',owner.items.length,'amber'],['逾期',owner.all.filter(i=>i.due?.overdue).length,'red'],['三日内',owner.all.filter(i=>i.due?.dueSoon).length,'blue']])signals.append(node('span','pill '+tone,count+' '+label));
+    card.append(head,signals);executors.append(card);
   }
   if(!riskSummary.owners.length)executors.append(emptyCard(failed?'执行人风险信息读取不完整。':'当前已知范围没有风险工单执行人。'));
   side.append(dueCard, executors);
