@@ -1010,8 +1010,9 @@ body.v2-page {
 .action-risk td { vertical-align:top; }
 .action-risk .pill + .pill { margin-left:5px; }
 .risk-feedback-note { white-space:pre-line; overflow-wrap:anywhere; color:var(--ink-3); font-size:11px; }
-.action-risk-owner { margin-top:8px; padding:10px; border:1px solid #e7ebf2; border-radius:6px; }
-.action-risk-owner > .owner-summary { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-.action-owner-signals { display:flex; flex-wrap:wrap; gap:5px; }
+.action-risk-owner { margin-top:0; padding:14px 0; border:0; border-top:1px solid #e7ebf2; border-radius:0; }
+.action-risk-owner:first-of-type { border-top:0; }
+.action-risk-owner > .owner-summary { display:block; }
+.action-owner-signals { display:flex; flex-wrap:wrap; gap:5px; margin-top:6px; }
 .action-owner-signals .pill { padding:3px 6px; font-size:10px; }
 .owner-task-link { display:block; margin-top:8px; font-size:12px; overflow-wrap:anywhere; }

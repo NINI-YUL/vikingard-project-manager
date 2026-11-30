@@ -127,7 +127,7 @@ function riskNoteValues(note) {
     const index = line.indexOf('：');
     if (index > 0 && Object.hasOwn(values, line.slice(0, index))) values[line.slice(0, index)] = line.slice(index + 1).trim() || '/';
   }
-  return Object.values(values).join(' · ');
+  return '原因：' + values['风险原因'] + '\n延期时间：' + values['预估延期时间'] + '\n协助：' + values['所需协助'];
 }
 
 function formatDay(value) {
@@ -189,6 +189,14 @@ function timelineEstimateText(item) {
   const start = timelineShortDay(item.plannedStartAt), end = timelineShortDay(item.plannedDueAt);
   if (start === '未配置' && end === '未配置') return '估：未配置';
   return '估：' + start + ' - ' + end + (item.planWorkingDays === null || item.planWorkingDays === undefined ? '' : ' · ' + item.planWorkingDays + '个工作日');
+}
+
+function timelineStatusText(item) {
+  const status = item.rawStatus || '状态未知';
+  if (['delivered', 'non_delivery', 'not_started'].includes(item.semantic)) return status;
+  const feedback = item.risk?.feedback;
+  if (!feedback || feedback.progressPercent == null || !feedback.situation || !feedback.submittedAt) return status;
+  return status + '·' + feedback.progressPercent + '%·' + feedback.situation + '（' + formatRiskDateTime(feedback.submittedAt) + '）';
 }
 
 export function timelineActualText(actual) {
@@ -777,7 +785,10 @@ async function renderAction(current, view) {
   }
 
   const failed = contexts.filter(context => context.error).length;
-  const facts = contexts.flatMap(context => (context.management?.items ?? []).map(item => ({ ...item, version: context.version })));
+  const facts = contexts.flatMap(context => {
+    const requirementIds = new Map((context.management?.requirements ?? []).flatMap(requirement => { const root = (context.management.items ?? []).find(item => item.id === requirement.id); return [[requirement.id, requirement.id], [root?.sourceTaskId ?? requirement.id, requirement.id]]; }));
+    return (context.management?.items ?? []).map(item => ({ ...item, requirementId: requirementIds.get(item.parentSourceTaskId), version: context.version }));
+  });
   const riskSummary = actionRiskSummary(facts);
   const overdue = facts.filter(item => item.due?.overdue);
   const dueSoon = facts.filter(item => item.due?.dueSoon);
@@ -817,7 +828,6 @@ async function renderAction(current, view) {
   const riskGroups=riskSummary.groups.filter(g=>['high','watch'].includes(g.level));
   const riskHead=risk.firstElementChild,copy=node('div','risk-head-copy');
   copy.append(node('h2','section-title','风险关注'));
-  const legend=node('div','risk-legend');legend.append(node('span','pill red','高风险'),node('span','pill amber','需关注'),node('span','pill green','正常'));copy.append(legend);
   riskHead.replaceChildren(copy,node('span','pill red risk-section-count',failed?'总数未知':riskGroups.length+' 个需求 · '+riskSummary.riskItems.length+' 张工单'));
   if(riskSummary.unknown)risk.append(node('p','note',riskSummary.unknown+' 张核心专业子单风险未知，保留有效反馈与提交时间；暂不自动判断本轮未反馈。'));
   for(const group of riskGroups){
@@ -826,7 +836,7 @@ async function renderAction(current, view) {
     summary.append(title,node('div','risk-meta',group.version.displayName));detail.append(summary);
     const rows=group.items.filter(i=>['high','watch'].includes(i.risk?.level)).map(item=>{
       const feedback=item.risk.feedback||{};
-      const row=node('tr'),identity=node('td');identity.append(link(item.title,taskHash(item.version.id,0,item.sourceTaskId),'row-link'));
+      const row=node('tr'),identity=node('td');identity.append(link(item.title,item.requirementId?requirementsHash(item.version.id,item.requirementId):taskHash(item.version.id,0,item.sourceTaskId),'row-link'));
       row.append(identity,
         node('td',null,item.executorName||'身份待核对'),
         node('td',null,item.rawStatus||'状态未知'),
@@ -1712,10 +1722,10 @@ async function renderRequirements(current, view) {
         }
         const tone = timelineTone(item);
         if (startIndex >= 0 && endIndex >= startIndex) {
-          const bar = node('div', 'requirement-bar ' + tone, item.rawStatus || '状态未知');
+          const bar = node('div', 'requirement-bar ' + tone, timelineStatusText(item));
           bar.style.left = (startIndex / days.length * 100) + '%';
           bar.style.width = ((endIndex - startIndex + 1) / days.length * 100) + '%';
-          bar.title = item.title + ' · ' + item.rawStatus + ' · ' + timelineEstimateText(item);
+          bar.title = item.title + ' · ' + timelineStatusText(item) + ' · ' + timelineEstimateText(item);
           track.append(bar);
         } else {
           track.append(node('div', 'requirement-unplanned', '周期未配置，不绘制预估时间条'));

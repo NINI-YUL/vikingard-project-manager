@@ -193,6 +193,8 @@ const calendarFixture = {
     assert.equal(await page.locator('.action-risk-owner .action-owner-signals').count(),2,'executor counts stay visible');
     assert.equal(await page.locator('.action-risk-owner .avatar').count(),0,'executor cards have no avatars');
     assert.equal(await page.locator('.action-risk-owner .owner-task-link').count(),0,'executor cards do not expand task details');
+    assert.equal(await page.locator('.action-risk.high .row-link').first().getAttribute('href'), '#/requirements?version=' + versionIds[0] + '&requirement=root', 'risk task opens its requirement');
+    assert.doesNotMatch(await page.locator('.action-risk-section').first().innerText(), /按高风险、需关注、正常形成视觉层级/);
     assert.match(await page.locator('.action-risk.high').innerText(),/接口延期/);
     assert.match(await page.locator('.action-risk.high').innerText(),/45%/);
     assert.match(await page.locator('.action-risk.high').innerText(),/80%/);
