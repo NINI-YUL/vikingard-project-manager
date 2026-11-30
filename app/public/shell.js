@@ -193,7 +193,7 @@ function timelineEstimateText(item) {
 
 function timelineStatusText(item) {
   const status = item.rawStatus || '状态未知';
-  if (['delivered', 'non_delivery', 'not_started'].includes(item.semantic)) return status;
+  if (['delivered', 'non_delivery'].includes(item.semantic)) return status;
   const feedback = item.risk?.feedback;
   if (!feedback || feedback.progressPercent == null || !feedback.situation || !feedback.submittedAt) return status;
   return status + '·' + feedback.progressPercent + '%·' + feedback.situation + '（' + formatRiskDateTime(feedback.submittedAt) + '）';
