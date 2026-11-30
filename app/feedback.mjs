@@ -36,28 +36,50 @@ export async function configureFeedback(pool,actor,input,allowedProjectIds) {
     return {saved:true,...after};
   });
 }
-export async function refreshFeedback(pool,actor,{sourceId,versionId,reason},source,readRecords) {
-  if(!uuid(sourceId)||!uuid(versionId)||!text(reason,500))throw new Denied(400,'需要明确来源、版本及读取原因');
+async function feedbackTargets(client,sourceIds,versionId,actor) {
+  const ids=[...new Set(sourceIds)];
+  if(!ids.length||ids.some(id=>!uuid(id))||!uuid(versionId))throw new Denied(400,'需要明确反馈来源、版本及读取原因');
+  await requireCurrentRole(client,actor.id,'admin',false);
+  const targets=(await client.query(
+    `SELECT f.*,v.source_version_id,p.teambition_project_id,p.corp_id
+     FROM feedback_sources f JOIN managed_versions v ON v.source_project_id=f.source_project_id
+     JOIN source_projects p ON p.id=v.source_project_id
+     WHERE f.id=ANY($1::uuid[]) AND v.id=$2 AND f.enabled AND v.lifecycle='enrolled'`,[ids,versionId])).rows;
+  if(targets.length!==ids.length)throw new Denied(409,'反馈来源或受控版本尚未配置');
+  return targets;
+}
+
+export async function refreshFeedbackBatch(pool,actor,{sourceIds,versionId,reason:why},source,readRecords) {
+  if(!Array.isArray(sourceIds)||!text(why,500)||!source||!readRecords)throw new Denied(400,'需要明确来源、版本及读取原因');
   return transaction(pool,async client=>{
-    const locked=(await client.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS locked',['feedback-import:'+sourceId])).rows[0].locked;
-    if(!locked)throw new Denied(409,'该反馈来源正在读取，请稍后核对结果');
-    await requireCurrentRole(client,actor.id,'admin',false);
-    const target=(await client.query(`SELECT f.*,v.source_version_id,p.teambition_project_id,p.corp_id FROM feedback_sources f JOIN managed_versions v ON v.source_project_id=f.source_project_id JOIN source_projects p ON p.id=v.source_project_id WHERE f.id=$1 AND v.id=$2 AND f.enabled AND v.lifecycle='enrolled'`,[sourceId,versionId])).rows[0];
-    if(!target||!source||!readRecords)throw new Denied(409,'反馈来源或受控版本尚未配置');
-    const records=await readRecords({baseId:target.base_id,sheetId:target.sheet_id});
-    // Re-read TB after the platform records. Only current source facts can validate formal feedback.
+    const targets=await feedbackTargets(client,sourceIds,versionId,actor);
+    for(const target of targets){
+      const locked=(await client.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS locked',['feedback-import:'+target.id])).rows[0].locked;
+      if(!locked)throw new Denied(409,'该反馈来源正在读取，请稍后核对结果');
+    }
+    const records=await Promise.all(targets.map(async target=>({target,records:await readRecords({baseId:target.base_id,sheetId:target.sheet_id})})));
+    const first=targets[0];
     const synced=await syncVersion(pool,versionId,binding=>{
-      if(binding.corpId!==target.corp_id||binding.projectId!==target.teambition_project_id)throw new Error('来源范围不匹配');
+      if(binding.corpId!==first.corp_id||binding.projectId!==first.teambition_project_id)throw new Error('来源范围不匹配');
       return source.read(binding);
     },{actorId:actor.id,reason:'反馈入库前重新核对当前 Teambition 事实'});
     if(synced.status!=='succeeded')throw new Denied(409,'当前任务来源读取失败，未导入本轮反馈');
     await requireCurrentRole(client,actor.id,'admin');
-    const current=(await client.query('SELECT * FROM feedback_sources WHERE id=$1',[sourceId])).rows[0];
-    if(!current?.enabled)throw new Denied(409,'反馈来源已停用，未导入');
-    const result=await persistFeedback(client,current,records);
-    await client.query('INSERT INTO audit_events(actor_id,action,after_value,reason) VALUES($1,$2,$3,$4)',[actor.id,'feedback.read',{sourceId,versionId,...result},reason]);
-    return result;
+    let readCount=0;
+    for(const entry of records){
+      const current=targets.find(target=>target.id===entry.target.id);
+      if(!current?.enabled)throw new Denied(409,'反馈来源已停用，未导入');
+      const result=await persistFeedback(client,current,entry.records,{revalidate:false});
+      readCount+=result.readCount;
+      await client.query('INSERT INTO audit_events(actor_id,action,after_value,reason) VALUES($1,$2,$3,$4)',[actor.id,'feedback.read',{sourceId:current.id,versionId,readCount:result.readCount},why]);
+    }
+    await revalidateFeedback(client);
+    return {readCount,sourceCount:records.length};
   });
+}
+
+export async function refreshFeedback(pool,actor,input,source,readRecords) {
+  return refreshFeedbackBatch(pool,actor,{sourceIds:[input.sourceId],versionId:input.versionId,reason:input.reason},source,readRecords);
 }
 export function createFeedbackReader(config) {
   return async table=>{

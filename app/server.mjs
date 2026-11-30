@@ -1,5 +1,5 @@
 import {readActualTime,saveActualTime} from './actual-time.mjs';
-import {configureFeedback,approveFeedbackReview,refreshFeedback,feedbackOverview,createFeedbackReader} from './feedback.mjs';
+import {configureFeedback,approveFeedbackReview,refreshFeedbackBatch,feedbackOverview,createFeedbackReader} from './feedback.mjs';
 import {planNotifications,recordNotificationAttempt,notificationOverview} from './notifications.mjs';
 import {managementCatalog,managementResults,changeManagement,verifyMappings} from './management.mjs';
 import { createServer as httpServer } from 'node:http';
@@ -84,8 +84,9 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
       }
       if(req.method==='POST'&&path==='/api/feedback/read'){
         requireRole(actor,'admin');const input=await body(req);
-        if(Object.keys(input).some(k=>!['sourceId','versionId','reason'].includes(k)))throw new Denied(400,'反馈读取字段不合法');
-        return json(res,200,await refreshFeedback(pool,actor,input,source,feedbackReader??createFeedbackReader(config)));
+        if(Object.keys(input).some(k=>!['sourceId','sourceIds','versionId','reason'].includes(k)))throw new Denied(400,'反馈读取字段不合法');
+        const sourceIds=Array.isArray(input.sourceIds)?input.sourceIds:[input.sourceId];
+        return json(res,200,await refreshFeedbackBatch(pool,actor,{sourceIds,versionId:input.versionId,reason:input.reason},source,feedbackReader??createFeedbackReader(config)));
       }
       if(req.method==='GET'&&path==='/api/management')return json(res,200,await managementCatalog(pool));
       const actualTime=path.match(/^\/api\/management\/versions\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/actual-time$/i);

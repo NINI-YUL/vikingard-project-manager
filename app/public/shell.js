@@ -428,17 +428,17 @@ async function syncLatestTb() {
     const targets = syncTargetVersions(versions, $('version-select').value);
     if (!targets.length) throw new ApiError(404, '没有可同步的活跃版本。');
     const results = [];
-    for (const version of targets) {
-      try {
-        const result = await api('/api/versions/' + version.id + '/sync', {
-          method: 'POST',
-          body: { reason: '顶部按钮手动获取最新 TB 工单状态' }
-        });
-        results.push({ version, result });
-      } catch (error) {
-        results.push({ version, error });
-        if ([401, 403, 503].includes(error.status)) break;
-      }
+    const concurrency = 2;
+    for (let index = 0; index < targets.length; index += concurrency) {
+      const batch = targets.slice(index, index + concurrency);
+      const settled = await Promise.all(batch.map(async version => {
+        try {
+          const result = await api('/api/versions/' + version.id + '/sync', { method: 'POST', body: { reason: '顶部按钮手动获取最新 TB 工单状态' } });
+          return { version, result };
+        } catch (error) { return { version, error }; }
+      }));
+      results.push(...settled);
+      if (settled.some(item => [401, 403, 503].includes(item.error?.status))) break;
     }
     state.versions = null;
     state.management.clear();
@@ -480,13 +480,11 @@ async function syncLatestFeedback() {
         const overview = await api('/api/feedback/versions/' + version.id);
         const sources = (overview.sources ?? []).filter(source => source.enabled);
         if (!sources.length) throw new ApiError(409, '未配置可用反馈来源，请在功能验收核对反馈来源。');
-        for (const source of sources) {
-          const result = await api('/api/feedback/read', {
-            method: 'POST',
-            body: { sourceId: source.id, versionId: version.id, reason: '顶部按钮手动获取最新反馈并核对当前 TB 事实' }
-          });
-          readCount += result.readCount;
-        }
+        const result = await api('/api/feedback/read', {
+          method: 'POST',
+          body: { sourceIds: sources.map(source => source.id), versionId: version.id, reason: '顶部按钮手动获取最新反馈并核对当前 TB 事实' }
+        });
+        readCount += result.readCount;
         results.push({ version, readCount });
       } catch (error) {
         results.push({ version, readCount, error });

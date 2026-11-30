@@ -100,7 +100,7 @@ export async function revalidateFeedback(client,versionId=null) {
     SELECT work_item_id,history_id,state,reasons FROM jsonb_to_recordset($1::jsonb) AS rows(work_item_id uuid,history_id uuid,state text,reasons jsonb)
     ON CONFLICT(work_item_id) DO UPDATE SET history_id=EXCLUDED.history_id,state=EXCLUDED.state,reasons=EXCLUDED.reasons,checked_at=clock_timestamp()`,[JSON.stringify(current)]);
 }
-export async function persistFeedback(client,source,records) {
+export async function persistFeedback(client,source,records,{revalidate=true,versionId=null}={}) {
   if(!Array.isArray(records)||records.length>10000||Buffer.byteLength(JSON.stringify(records))>8*1024*1024)throw new Error('反馈读取范围不合法');
   await client.query('UPDATE feedback_records SET source_present=false WHERE source_id=$1',[source.id]);
   const ids=new Set();
@@ -115,6 +115,6 @@ export async function persistFeedback(client,source,records) {
     const revision=(await client.query('SELECT id FROM feedback_revisions WHERE record_id=$1 AND revision_hash=$2',[record.id,revisionHash])).rows[0];
     await client.query('UPDATE feedback_records SET latest_revision_id=$2,source_present=true WHERE id=$1',[record.id,revision.id]);
   }
-  await revalidateFeedback(client);
+  if (revalidate) await revalidateFeedback(client,versionId);
   return {readCount:records.length};
 }

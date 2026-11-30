@@ -784,7 +784,7 @@ const calendarFixture = {
       assert.equal(route.request().method(), 'POST');
       assert.equal(route.request().headers()['x-csrf-token'], 'fake-csrf');
       const input = route.request().postDataJSON();
-      assert.equal(input.sourceId, 'enabled-source');
+      assert.deepEqual(input.sourceIds, ['enabled-source']);
       assert.equal(input.reason, '顶部按钮手动获取最新反馈并核对当前 TB 事实');
       feedbackCalls.push(input);
       await wait(100);
