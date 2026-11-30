@@ -896,6 +896,11 @@ const calendarFixture = {
     assert.equal(await page.locator('.cal-legend').getByText('节假日', { exact: true }).count(), 1);
     assert.equal(await page.locator('.cal-legend').getByText('补班', { exact: true }).count(), 1);
     assert.equal(await page.locator('.cal-layout').evaluate(node => node.scrollWidth > node.clientWidth + 1), false);
+    const calendarTitleBefore = await page.locator('.cal-calendar-head h3').innerText();
+    await page.getByRole('button', { name: '下月 ›', exact: true }).click();
+    const calendarTitleAfter = await page.locator('.cal-calendar-head h3').innerText();
+    assert.notEqual(calendarTitleAfter, calendarTitleBefore, 'calendar month title changes');
+    assert.equal(await page.locator('.cal-aside .table-wrap').count(), 1, 'special dates list rerenders with month');
     await page.getByRole('button', { name: '编辑日期', exact: true }).click();
     const calendarTypes = await page.locator('#mg-calendar-working option').allTextContents();
     assert.ok(calendarTypes.includes('节假日'));

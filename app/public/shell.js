@@ -836,7 +836,7 @@ async function renderAction(current, view) {
     summary.append(title,node('div','risk-meta',group.version.displayName));detail.append(summary);
     const rows=group.items.filter(i=>['high','watch'].includes(i.risk?.level)).map(item=>{
       const feedback=item.risk.feedback||{};
-      const row=node('tr'),identity=node('td');identity.append(link(item.title,item.requirementId?requirementsHash(item.version.id,item.requirementId):taskHash(item.version.id,0,item.sourceTaskId),'row-link'));
+      const row=node('tr'),identity=node('td');identity.append(link(item.title,item.requirementId?requirementsHash(item.version.id,item.requirementId):taskHash(item.version.id,0,item.sourceTaskId),'row-link'),riskPill(item.risk));
       row.append(identity,
         node('td',null,item.executorName||'身份待核对'),
         node('td',null,item.rawStatus||'状态未知'),
@@ -1722,7 +1722,8 @@ async function renderRequirements(current, view) {
         }
         const tone = timelineTone(item);
         if (startIndex >= 0 && endIndex >= startIndex) {
-          const bar = node('div', 'requirement-bar ' + tone, timelineStatusText(item));
+          const hasFeedback = !['delivered', 'non_delivery', 'not_started'].includes(item.semantic) && Boolean(item.risk?.feedback?.progressPercent != null && item.risk?.feedback?.situation && item.risk?.feedback?.submittedAt);
+          const bar = node('div', 'requirement-bar ' + tone + (hasFeedback ? ' has-feedback' : ''), timelineStatusText(item));
           bar.style.left = (startIndex / days.length * 100) + '%';
           bar.style.width = ((endIndex - startIndex + 1) / days.length * 100) + '%';
           bar.title = item.title + ' · ' + timelineStatusText(item) + ' · ' + timelineEstimateText(item);
@@ -2254,6 +2255,10 @@ async function renderConfig(view, current) {
       calendarMonth = date.toISOString().slice(0, 7); renderCalendar();
     };
     const [year, month] = calendarMonth.split('-');
+    const monthPrefix = calendarMonth + '-';
+    calendarList.replaceChildren();
+    const specialRows = Object.entries(catalog.calendar ?? {}).filter(([day, entry]) => day.startsWith(monthPrefix) && entry).sort(([a], [b]) => a.localeCompare(b)).map(([day, entry]) => [day, entry.working ? '补班（工作日）' : '节假日', entry.intervals?.length ? entry.intervals.map(interval => interval.start + '–' + interval.end).join('、') : '无']);
+    calendarList.append(buildTable('本月特殊日期', ['日期', '生效类型', '时段'], specialRows.map(row => { const tr = node('tr'); row.forEach(value => tr.append(node('td', null, value))); return tr; }), '本月没有特殊日期。'));
     const title = node('h3'); title.append(document.createTextNode(year + ' 年 ' + Number(month) + ' 月 '), node('span', 'note', '点任意日期设置类型与说明'));
     const actions = node('div', 'cal-month-actions'); actions.append(button('‹ 上月', () => move(-1), 'button small'), button('下月 ›', () => move(1), 'button small'));
     controls.append(title, actions);
