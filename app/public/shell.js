@@ -1936,6 +1936,13 @@ async function renderAnomalies(current, view) {
     const number = node('td', 'task-number');
     number.append(link(formatTaskNumber(item.key, context.version.uniqueIdPrefix), taskHash(context.version.id, 0, item.sourceTaskId), 'row-link'));
     row.append(number, title, node('td', 'wrap', item.issues.join('；')), actions);
+    for (const trigger of [number.firstElementChild, title.firstElementChild, actions.firstElementChild]) {
+      trigger.addEventListener('click', event => {
+        event.preventDefault();
+        const dialog = openTaskDrawer(context.version, { items: [] }, context.management, { ...current, taskId: item.sourceTaskId }, { returnFocus: trigger, onSaved: () => route() });
+        dialog.classList.add('anomaly-task-dialog');
+      });
+    }
     return row;
   }));
   issueCard.append(buildTable('当前异常工单', ['工单编号', '工单 / 版本', '问题与影响', '处理入口'], issueRows, failed ? '当前读取不完整，不能判断为无异常。' : '当前计算事实没有问题标记。'));

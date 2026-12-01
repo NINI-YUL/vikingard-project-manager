@@ -1180,6 +1180,32 @@ const calendarFixture = {
     assert.deepEqual(await anomalyTable.locator('thead th').allTextContents(), ['工单编号', '工单 / 版本', '问题与影响', '处理入口']);
     assert.equal(await anomalyTable.locator('tbody tr').first().locator('td').first().innerText(), 'Viking-107541');
     assert.match(await anomalyTable.locator('tbody tr').first().locator('td').first().getByRole('link').getAttribute('href'), /task=root/);
+    const anomalyUrl = page.url();
+    const anomalyRow = anomalyTable.locator('tbody tr').first();
+    for (const index of [0, 1, 3]) {
+      const trigger = anomalyRow.locator('td').nth(index).getByRole('link').first();
+      await trigger.click();
+      const drawer = page.getByRole('dialog', { name: '任务详情', exact: true });
+      await drawer.waitFor();
+      assert.match(await drawer.innerText(), /Viking-107541/);
+      assert.equal(page.url(), anomalyUrl, 'anomaly task opens without navigation');
+      for (const width of [375, 768, 1440]) {
+        await page.setViewportSize({ width, height: 1000 });
+        const bounds = await drawer.evaluate(element => {
+          const rect = element.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, overflow: element.scrollWidth > element.clientWidth };
+        });
+        assert.ok(Math.abs(bounds.left) < 1 && bounds.right <= width && !bounds.overflow, width + 'px anomaly drawer stays on the left');
+      }
+      await drawer.locator('.panel-title').click();
+      assert.equal(await drawer.isVisible(), true);
+      if (index === 0) await page.mouse.click(1300, 200);
+      else if (index === 1) await page.keyboard.press('Escape');
+      else await drawer.getByRole('button', { name: '关闭', exact: true }).click();
+      await drawer.waitFor({ state: 'detached' });
+      assert.equal(page.url(), anomalyUrl);
+      assert.equal(await trigger.evaluate(element => element === document.activeElement), true, 'closing restores focus');
+    }
     await page.screenshot({ path: path.join(output, 'p09-audit.png'), fullPage: true });
     assert.deepEqual(errors, []);
     for (const message of consoleErrors) {
