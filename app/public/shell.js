@@ -1965,7 +1965,7 @@ async function renderAnomalies(current, view) {
     const title = node('td');
     title.append(link(item.title, taskHash(context.version.id, 0, item.sourceTaskId), 'row-link'), node('div', 'cell-note', context.version.displayName));
     const actions = node('td');
-    actions.append(link('查看工单', taskHash(context.version.id, 0, item.sourceTaskId), 'row-link'));
+    actions.append(link('查看工单', taskHash(context.version.id, 0, item.sourceTaskId), 'row-link anomaly-view-task'));
     if (item.issues.some(issue => issue.includes('映射'))) actions.append(node('span', null, ' · '), link('核对状态语义', '#/config?section=status', 'row-link'));
     const number = node('td', 'task-number');
     number.append(link(formatTaskNumber(item.key, context.version.uniqueIdPrefix), taskHash(context.version.id, 0, item.sourceTaskId), 'row-link'));

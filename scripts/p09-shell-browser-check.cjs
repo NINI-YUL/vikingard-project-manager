@@ -1235,9 +1235,11 @@ const calendarFixture = {
       await page.setViewportSize({ width, height: 1000 });
       const position = await manualDelete.evaluate(button => {
         const view = button.closest('td').querySelector('a').getBoundingClientRect(), bounds = button.getBoundingClientRect();
-        return { below: bounds.top >= view.bottom, aligned: Math.abs(bounds.left - view.left) < 1, size: getComputedStyle(button).fontSize };
+        const viewLink = button.closest('td').querySelector('a');
+        const range = document.createRange(); range.selectNodeContents(viewLink);
+        return { below: bounds.top >= view.bottom, aligned: Math.abs(bounds.left - view.left) < 1, size: getComputedStyle(button).fontSize, viewLines: range.getClientRects().length };
       });
-      assert.deepEqual(position, { below: true, aligned: true, size: '11px' }, width + 'px delete entry sits below view task');
+      assert.deepEqual(position, { below: true, aligned: true, size: '11px', viewLines: 1 }, width + 'px task link stays on one line with delete below');
     }
     await manualDelete.click();
     let deletionDialog = page.getByRole('dialog', { name: '人工确认删除', exact: true });
