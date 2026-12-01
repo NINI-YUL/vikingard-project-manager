@@ -1,3 +1,4 @@
+import {reviewDeletion} from './manual-deletion.mjs';
 import {readActualTime,saveActualTime} from './actual-time.mjs';
 import {configureFeedback,approveFeedbackReview,refreshFeedbackBatch,feedbackOverview,createFeedbackReader} from './feedback.mjs';
 import {planNotifications,recordNotificationAttempt,notificationOverview} from './notifications.mjs';
@@ -89,6 +90,8 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         return json(res,200,await refreshFeedbackBatch(pool,actor,{sourceIds,versionId:input.versionId,reason:input.reason},source,feedbackReader??createFeedbackReader(config)));
       }
       if(req.method==='GET'&&path==='/api/management')return json(res,200,await managementCatalog(pool));
+      const deletionReview=path.match(/^\/api\/management\/versions\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/deletion-review$/i);
+      if(req.method==='POST'&&deletionReview)return json(res,200,await reviewDeletion(pool,actor,deletionReview[1],deletionReview[2],await body(req)));
       const actualTime=path.match(/^\/api\/management\/versions\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/actual-time$/i);
       if(actualTime&&req.method==='GET')return json(res,200,await readActualTime(pool,actor,actualTime[1],actualTime[2]));
       if(actualTime&&req.method==='POST')return json(res,200,await saveActualTime(pool,actor,actualTime[1],actualTime[2],await body(req,65536)));
@@ -129,8 +132,8 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         const offset = Number(url.searchParams.get('offset') ?? 0);
         if (!Number.isSafeInteger(offset) || offset<0 || offset>10000) throw new Denied(400,'分页参数不合法');
         if (!(await pool.query('SELECT 1 FROM managed_versions WHERE id=$1',[taskTarget[1]])).rowCount) throw new Denied(404,'版本不存在');
-        const total=(await pool.query('SELECT count(*)::int AS count FROM work_items WHERE managed_version_id=$1 AND source_presence<>\'out_of_scope\'',[taskTarget[1]])).rows[0].count;
-        const rows=await pool.query(`SELECT w.source_task_id AS "sourceTaskId",w.visible_key AS "visibleKey",w.title,w.type_name AS "typeName",w.category,w.function_name AS "functionName",w.function_resolution AS "functionResolution",w.parent_source_task_id AS "parentSourceTaskId",parent.visible_key AS "parentVisibleKey",w.source_status_id AS "sourceStatusId",w.raw_status AS "rawStatus",w.availability,w.source_presence AS "sourcePresence",w.history_status AS "historyStatus",w.structure_issues AS "structureIssues",w.last_synced_at AS "lastSyncedAt" FROM work_items w LEFT JOIN work_items parent ON parent.managed_version_id=w.managed_version_id AND parent.source_task_id=w.parent_source_task_id WHERE w.managed_version_id=$1 AND w.source_presence<>'out_of_scope' ORDER BY w.source_task_id LIMIT 100 OFFSET $2`,[taskTarget[1],offset]);
+        const total=(await pool.query('SELECT count(*)::int AS count FROM work_items WHERE managed_version_id=$1 AND source_presence<>\'out_of_scope\' AND (manual_deletion->>\'state\') IS DISTINCT FROM \'confirmed\'',[taskTarget[1]])).rows[0].count;
+        const rows=await pool.query(`SELECT w.source_task_id AS "sourceTaskId",w.visible_key AS "visibleKey",w.title,w.type_name AS "typeName",w.category,w.function_name AS "functionName",w.function_resolution AS "functionResolution",w.parent_source_task_id AS "parentSourceTaskId",parent.visible_key AS "parentVisibleKey",w.source_status_id AS "sourceStatusId",w.raw_status AS "rawStatus",w.availability,w.source_presence AS "sourcePresence",w.history_status AS "historyStatus",w.structure_issues AS "structureIssues",w.last_synced_at AS "lastSyncedAt" FROM work_items w LEFT JOIN work_items parent ON parent.managed_version_id=w.managed_version_id AND parent.source_task_id=w.parent_source_task_id WHERE w.managed_version_id=$1 AND w.source_presence<>'out_of_scope' AND (w.manual_deletion->>'state') IS DISTINCT FROM 'confirmed' ORDER BY w.source_task_id LIMIT 100 OFFSET $2`,[taskTarget[1],offset]);
         return json(res,200,{items:rows.rows,total,nextOffset:offset+rows.rowCount<total ? offset+rows.rowCount : null});
       }
       const historyTarget=path.match(/^\/api\/versions\/([0-9a-f-]{36})\/tasks\/([a-zA-Z0-9_-]{1,200})\/history$/);

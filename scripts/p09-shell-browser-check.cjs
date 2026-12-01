@@ -1207,6 +1207,66 @@ const calendarFixture = {
       assert.equal(await trigger.evaluate(element => element === document.activeElement), true, 'closing restores focus');
     }
     await page.screenshot({ path: path.join(output, 'p09-audit.png'), fullPage: true });
+    let deletionState = 'missing', deletionFailure = true;
+    const deletionWrites = [];
+    await page.route('**/api/management/versions/*', async route => {
+      const index = versionIds.indexOf(new URL(route.request().url()).pathname.split('/').at(-1));
+      const data = management(index);
+      data.requirements = [];
+      data.items = index || deletionState === 'confirmed' ? [] : [{ ...fact('missing-task', 'standalone', null, null), id: 'manual-item', key: '107055', title: '人工删除浏览器验证', sourcePresence: deletionState === 'missing' ? 'missing_unknown' : 'current', issues: deletionState === 'missing' ? ['来源缺失，原因不明'] : deletionState === 'review' ? ['曾人工确认删除，来源已重新可读，请复核'] : [], manualDeletion: deletionState === 'review' ? { state: 'review', reason: '已人工核对删除' } : null }];
+      await route.fulfill({ json: data });
+    });
+    await page.route('**/api/management/versions/*/items/*/deletion-review', async route => {
+      assert.equal(route.request().method(), 'POST');
+      assert.equal(route.request().headers()['x-csrf-token'], 'fake-csrf');
+      const input = route.request().postDataJSON(); deletionWrites.push(input);
+      if (deletionFailure) {
+        expectedHttpFailures.set(route.request().url(), 409);
+        await route.fulfill({ status: 409, json: { error: '测试：来源状态已变化，请核对' } });
+      } else {
+        deletionState = input.action === 'confirm' ? 'confirmed' : 'restored';
+        await route.fulfill({ json: { saved: true } });
+      }
+    });
+    await page.reload();
+    const manualDelete = page.getByRole('button', { name: '人工确认删除', exact: true });
+    await manualDelete.waitFor(); await manualDelete.click();
+    let deletionDialog = page.getByRole('dialog', { name: '人工确认删除', exact: true });
+    for (const width of [375, 768, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      assert.equal(await deletionDialog.evaluate(element => element.scrollWidth > element.clientWidth), false);
+    }
+    await deletionDialog.getByRole('button', { name: '取消', exact: true }).click();
+    assert.equal(deletionWrites.length, 0, 'cancel cannot confirm deletion');
+    await manualDelete.click();
+    deletionDialog = page.getByRole('dialog', { name: '人工确认删除', exact: true });
+    await deletionDialog.getByRole('button', { name: '确认已删除', exact: true }).click();
+    assert.equal(deletionWrites.length, 0, 'reason and checkbox required');
+    await deletionDialog.getByLabel('确认原因', { exact: true }).fill('已人工核对删除');
+    await deletionDialog.getByRole('checkbox').check();
+    await deletionDialog.getByRole('button', { name: '确认已删除', exact: true }).click();
+    await deletionDialog.getByRole('alert').waitFor();
+    assert.match(await deletionDialog.getByRole('alert').innerText(), /来源状态已变化/);
+    assert.equal(await deletionDialog.getByLabel('确认原因', { exact: true }).inputValue(), '已人工核对删除');
+    deletionFailure = false;
+    await deletionDialog.getByRole('button', { name: '确认已删除', exact: true }).click();
+    await deletionDialog.waitFor({ state: 'detached' });
+    await page.getByRole('region', { name: '当前异常工单', exact: true }).waitFor();
+    await page.waitForFunction(() => !document.querySelector('#view').textContent.includes('人工删除浏览器验证'));
+    assert.deepEqual(deletionWrites.at(-1), { action: 'confirm', reason: '已人工核对删除', confirmed: true });
+    deletionState = 'review'; await page.reload();
+    await page.getByRole('button', { name: '确认恢复跟踪', exact: true }).click();
+    const restoreDialog = page.getByRole('dialog', { name: '确认恢复跟踪', exact: true });
+    await restoreDialog.getByLabel('确认原因', { exact: true }).fill('已核对来源，恢复跟踪');
+    await restoreDialog.getByRole('checkbox').check();
+    await restoreDialog.getByRole('button', { name: '确认恢复', exact: true }).click();
+    await restoreDialog.waitFor({ state: 'detached' });
+    assert.equal(deletionWrites.at(-1).action, 'restore');
+    deletionState = 'missing';
+    await page.route('**/api/me', route => route.fulfill({ json: { id: 'viewer', displayName: '查看者', role: 'viewer', csrf: 'fake-csrf' } }));
+    await page.reload();
+    await page.getByRole('region', { name: '当前异常工单', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: '人工确认删除', exact: true }).count(), 0, 'viewer has no deletion entry');
     assert.deepEqual(errors, []);
     for (const message of consoleErrors) {
       const expectedStatus = expectedHttpFailures.get(message.url);

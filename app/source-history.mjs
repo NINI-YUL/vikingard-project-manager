@@ -21,16 +21,23 @@ export function validateHistory(snapshot,items,knownIds) {
   }
 }
 export async function persistHistory(client,version,items,snapshot) {
-  const previous=new Map((await client.query('SELECT id,source_task_id,source_presence FROM work_items WHERE managed_version_id=$1',[version.id])).rows.map(row=>[row.source_task_id,row]));
+  const previous=new Map((await client.query('SELECT id,source_task_id,source_presence,manual_deletion FROM work_items WHERE managed_version_id=$1',[version.id])).rows.map(row=>[row.source_task_id,row]));
   for(const r of snapshot.reconciliations ?? [])await client.query('UPDATE work_items SET source_presence=$3,presence_checked_at=now() WHERE managed_version_id=$1 AND source_task_id=$2',[version.id,r.sourceTaskId,r.presence]);
   for(const item of items) {
     await client.query(`UPDATE work_items SET source_presence='current',presence_checked_at=now(),executor_source_id=$3,participant_source_ids=$4,planned_start_at=$5,planned_due_at=$6,source_completed_at=$7,source_is_done=$8,history_status=CASE WHEN $9 THEN 'visible_read' ELSE history_status END WHERE managed_version_id=$1 AND source_task_id=$2`,[version.id,item.sourceTaskId,item.executorSourceId??null,item.participantSourceIds==null?null:JSON.stringify(item.participantSourceIds),item.plannedStartAt??null,item.plannedDueAt??null,item.sourceCompletedAt??null,item.isDone??null,Array.isArray(snapshot.activities)]);
+  }
+  for(const item of items) {
+    const before=previous.get(item.sourceTaskId);
+    if(before?.manual_deletion?.state!=='confirmed')continue;
+    const after={...before.manual_deletion,state:'review',reappearedAt:new Date().toISOString()};
+    await client.query('UPDATE work_items SET manual_deletion=$2 WHERE id=$1',[before.id,after]);
+    await client.query('INSERT INTO audit_events(action,before_value,after_value,reason) VALUES($1,$2,$3,$4)',['work_item.deletion.reappeared',{versionId:version.id,itemId:before.id,manualDeletion:before.manual_deletion},{versionId:version.id,itemId:before.id,sourceTaskId:item.sourceTaskId,manualDeletion:after},'人工确认删除的工单重新出现在来源中，恢复可见并等待复核']);
   }
   for(const entry of snapshot.activities ?? []) {
     const a=entry.activity,hash=digest(JSON.stringify(canonical(a)));
     await client.query('INSERT INTO source_activities(source_project_id,source_task_id,source_activity_id,revision_hash,action,occurred_at,source_updated_at,raw_source) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING',[version.source_project_id,entry.sourceTaskId,a.id,hash,a.action,a.createTime,a.updateTime??null,a]);
   }
-  const rows=(await client.query(`SELECT id,fact_digest,source_updated_at,source_task_id,visible_key,title,type_id,type_name,category,function_name,parent_source_task_id,source_status_id,raw_status,source_presence,executor_source_id,participant_source_ids,planned_start_at,planned_due_at,source_completed_at,source_is_done,structure_issues FROM work_items WHERE managed_version_id=$1`,[version.id])).rows;
+  const rows=(await client.query(`SELECT id,fact_digest,source_updated_at,source_task_id,visible_key,manual_deletion,title,type_id,type_name,category,function_name,parent_source_task_id,source_status_id,raw_status,source_presence,executor_source_id,participant_source_ids,planned_start_at,planned_due_at,source_completed_at,source_is_done,structure_issues FROM work_items WHERE managed_version_id=$1`,[version.id])).rows;
   const reconciliations=new Map((snapshot.reconciliations??[]).map(r=>[r.sourceTaskId,r]));
   for(const row of rows) {
     const {id,fact_digest,source_updated_at,...facts}=row;

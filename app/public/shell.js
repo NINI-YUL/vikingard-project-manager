@@ -1337,6 +1337,7 @@ function renderTaskPanel(version, tasks, management, current, onClose = () => na
   addFact('来源工单 ID', task?.sourceTaskId || fact?.sourceTaskId);
   addFact('原始状态', task?.rawStatus || fact?.rawStatus);
   addFact('职能', (task?.functionName || fact?.functionName) || (task?.functionResolution === 'missing' ? '未填写' : '待配置'));
+  if (fact?.manualDeletion?.state === 'review') addFact('原人工删除原因', fact.manualDeletion.reason);
   addFact('来源可用性', PRESENCE_NAMES[task?.sourcePresence ?? fact?.sourcePresence] ?? '待核对');
   addFact('最近同步', formatDate(task?.lastSyncedAt ?? fact?.lastSyncedAt));
   const parentSourceTaskId = task?.parentSourceTaskId ?? fact?.parentSourceTaskId;
@@ -1883,6 +1884,39 @@ function updateAnomalyBadge(contexts) {
   badge.title = count + ' 张工单存在当前问题标记';
 }
 
+function openDeletionReview(version, item, action) {
+  const restoring = action === 'restore';
+  const title = restoring ? '确认恢复跟踪' : '人工确认删除';
+  const dialog = node('dialog', 'actual-time-dialog'); dialog.setAttribute('aria-label', title);
+  const focus = document.activeElement;
+  const close = button('关闭', () => dialog.close(), 'button small');
+  const head = node('div', 'actual-time-head'); head.append(node('h2', 'section-title', title), close);
+  const form = node('form'), body = node('div', 'actual-time-body'), actions = node('div', 'actual-time-actions section-actions');
+  body.append(node('p', 'task-number', formatTaskNumber(item.key, version.uniqueIdPrefix) + ' · ' + item.title));
+  body.append(node('p', 'note', restoring ? '确认已核实重新可读的来源工单，清除人工删除复核提示。' : '仅记录人工确认：退出当前统计和异常列表，保留历史与审计。此操作不会删除或修改 TB 工单；若来源再次可读，将恢复可见并提示复核。'));
+  const error = node('div', 'error-box'); error.setAttribute('role', 'alert'); error.hidden = true; body.append(error);
+  const reason = node('textarea'); reason.required = true; reason.maxLength = 500; reason.setAttribute('aria-label', '确认原因');
+  const field = node('label', 'field'); field.append(node('span', null, '确认原因'), reason); body.append(field);
+  const check = node('input'); check.type = 'checkbox'; check.required = true;
+  const confirmation = node('label', 'field'); confirmation.append(check, node('span', null, restoring ? '我已核实该工单应恢复跟踪' : '我已核实该工单已删除')); body.append(confirmation);
+  const cancel = button('取消', () => dialog.close(), 'button');
+  const save = button(restoring ? '确认恢复' : '确认已删除', () => {}, 'button button-primary'); save.type = 'submit';
+  actions.append(cancel, save); form.append(body, actions); dialog.append(head, form);
+  let saving = false;
+  dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+  dialog.addEventListener('close', () => { dialog.remove(); if (focus?.isConnected) focus.focus({ preventScroll: true }); }, { once: true });
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); if (saving || !form.reportValidity()) return;
+    saving = true; save.disabled = cancel.disabled = close.disabled = true; error.hidden = true;
+    try {
+      await api('/api/management/versions/' + version.id + '/items/' + item.id + '/deletion-review', { method: 'POST', body: { action, reason: reason.value.trim(), confirmed: check.checked } });
+      state.management.clear(); state.tasks.clear(); dialog.close(); await route();
+    } catch (failure) { error.textContent = failure.message; error.hidden = false; error.scrollIntoView({ block: 'nearest' }); }
+    finally { saving = false; save.disabled = cancel.disabled = close.disabled = false; }
+  });
+  document.body.append(dialog); dialog.showModal();
+}
+
 async function renderAnomalies(current, view) {
   setTitle('异常与审计', '当前异常工单与处理入口 · 配置及权限审计');
 
@@ -1936,6 +1970,12 @@ async function renderAnomalies(current, view) {
     const number = node('td', 'task-number');
     number.append(link(formatTaskNumber(item.key, context.version.uniqueIdPrefix), taskHash(context.version.id, 0, item.sourceTaskId), 'row-link'));
     row.append(number, title, node('td', 'wrap', item.issues.join('；')), actions);
+    if (['admin', 'owner'].includes(state.actor.role)) {
+      const restore = item.manualDeletion?.state === 'review' && item.sourcePresence === 'current';
+      if (restore || (item.manualDeletion?.state !== 'confirmed' && ['missing_unknown', 'deleted_confirmed'].includes(item.sourcePresence))) {
+        actions.append(node('span', null, ' · '), button(restore ? '确认恢复跟踪' : '人工确认删除', () => openDeletionReview(context.version, item, restore ? 'restore' : 'confirm'), 'link-button'));
+      }
+    }
     for (const trigger of [number.firstElementChild, title.firstElementChild, actions.firstElementChild]) {
       trigger.addEventListener('click', event => {
         event.preventDefault();
