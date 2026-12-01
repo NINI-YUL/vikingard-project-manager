@@ -119,15 +119,28 @@ export function createTeambitionSource(config, query = createCliQuery(config.cli
         ...(pageToken ? ['--page-token',pageToken] : [])
       ])});
       const snapshot = await read();
-      const currentIds=new Set(snapshot.items.map(item=>item.sourceTaskId)),reconciliations=[];
+      const currentIds=new Set(snapshot.items.map(item=>item.sourceTaskId)),reconciliations=[],targetVersions=new Map();
       for(const taskId of knownTaskIds.filter(id=>!currentIds.has(id))) {
         if(!id(taskId))throw new Error('来源任务标识不合法');
         let detail;
         try {const found=rows(await query('task-detail',['--task-id',taskId,'--include-archived']));if(found.length>1)throw new Error('任务详情不唯一');detail=found[0];}
         catch(error){if(error.sourceStatus===403){reconciliations.push({sourceTaskId:taskId,presence:'access_restricted'});continue;}if(error.sourceStatus===404){reconciliations.push({sourceTaskId:taskId,presence:'missing_unknown'});continue;}throw error;}
         if(detail && (detail.id ?? detail.taskId)!==taskId)throw new Error('任务详情对象不匹配');
-        const presence=!detail?'missing_unknown':detail.isDeleted===true?'deleted_confirmed':detail.isArchived===true?'archived':detail.projectId!==projectId||detail.sprintId!==sourceVersionId?'out_of_scope':'missing_unknown';
-        reconciliations.push({sourceTaskId:taskId,presence});
+        const presence=!detail?'missing_unknown':detail.isDeleted===true?'deleted_confirmed':detail.isArchived===true?'archived':(id(detail.projectId)&&detail.projectId!==projectId)||(detail.projectId===projectId&&(detail.sprintId===null||id(detail.sprintId))&&detail.sprintId!==sourceVersionId)?'out_of_scope':'missing_unknown';
+        let scopeTarget;
+        if(presence==='out_of_scope') {
+          const targetId=detail.sprintId??null;
+          let versionName=null;
+          if(detail.projectId===projectId&&id(targetId)) {
+            if(!targetVersions.has(targetId)) {
+              const versions=rows(await query('sprint-query',[...args,'--id',targetId]));
+              targetVersions.set(targetId,versions.find(v=>(v.id??v._id)===targetId)?.name??null);
+            }
+            versionName=targetVersions.get(targetId);
+          }
+          scopeTarget={projectId:detail.projectId,versionId:targetId,versionName};
+        }
+        reconciliations.push({sourceTaskId:taskId,presence,...(scopeTarget?{scopeTarget}:{})});
       }
       // shortcut: six concurrent activity reads; lower this if Teambition rate limits the source.
       const activityGroups = await mapLimited(snapshot.items, 6, async item => {
