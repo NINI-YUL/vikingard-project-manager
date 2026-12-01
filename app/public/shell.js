@@ -786,7 +786,8 @@ async function renderAction(current, view) {
 
   const failed = contexts.filter(context => context.error).length;
   const facts = contexts.flatMap(context => {
-    const requirementIds = new Map((context.management?.requirements ?? []).flatMap(requirement => { const root = (context.management.items ?? []).find(item => item.id === requirement.id); return [[requirement.id, requirement.id], [root?.sourceTaskId ?? requirement.id, requirement.id]]; }));
+    const fullManagement = allContexts.find(candidate => candidate.version.id === context.version.id)?.management ?? context.management;
+    const requirementIds = new Map((fullManagement?.requirements ?? []).flatMap(requirement => { const root = (fullManagement.items ?? []).find(item => item.id === requirement.id); return [[requirement.id, requirement.id], ...(root?.sourceTaskId ? [[root.sourceTaskId, requirement.id]] : [])]; }));
     return (context.management?.items ?? []).map(item => ({ ...item, requirementId: requirementIds.get(item.parentSourceTaskId), version: context.version }));
   });
   const riskSummary = actionRiskSummary(facts);
@@ -895,7 +896,7 @@ async function renderAction(current, view) {
   const executors = section('风险工单执行人');executors.classList.add('action-risk-section');
   for(const owner of riskSummary.owners){
     const card=node('div','action-risk-owner'),head=node('div','owner-summary');
-    head.append(node('strong',null,owner.name));
+    head.append(node('span',null,owner.name));
     const signals=node('div','action-owner-signals');for(const [label,count,tone] of [['风险',owner.items.length,'amber'],['逾期',owner.all.filter(i=>i.due?.overdue).length,'red'],['三日内',owner.all.filter(i=>i.due?.dueSoon).length,'blue']])signals.append(node('span','pill '+tone,count+' '+label));
     card.append(head,signals);executors.append(card);
   }

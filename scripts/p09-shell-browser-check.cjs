@@ -50,7 +50,7 @@ facts[5].parentSourceTaskId = 'root-2';
 facts[5].requirementTitle = '第二个核心需求';
 function management(index) {
   const requirement = {
-    id: 'root', title: '测试核心需求', risk:{level:'high',high:1,watch:0,unknown:0},
+    id: 'requirement-root', title: '测试核心需求', risk:{level:'high',high:1,watch:0,unknown:0},
     stages: {
       foundation: { calculable: true, complete: false, completedCount: 0, totalCount: 2, incompleteFunctions: ['UI界面', '客户端'], missingFunctions: ['客户端'], blockedTaskCount: 2 },
       detail: { calculable: true, complete: false, completedCount: 0, totalCount: 3, incompleteFunctions: ['UI界面', '客户端', 'UI图标'], missingFunctions: ['UI图标'], blockedTaskCount: 3 },
@@ -58,7 +58,7 @@ function management(index) {
     }
   };
   const secondRequirement = {
-    id: 'root-2', title: '第二个核心需求', risk:{level:'watch',high:0,watch:1,unknown:0},
+    id: 'requirement-root-2', title: '第二个核心需求', risk:{level:'watch',high:0,watch:1,unknown:0},
     stages: {
       foundation: { calculable: true, complete: true, completedCount: 1, totalCount: 1, incompleteFunctions: [], missingFunctions: [], blockedTaskCount: 0 },
       detail: { calculable: true, complete: true, completedCount: 1, totalCount: 1, incompleteFunctions: [], missingFunctions: [], blockedTaskCount: 0 },
@@ -68,7 +68,7 @@ function management(index) {
   return {
     calendar: { '2026-11-21': { working: true }, '2026-11-23': { working: false } },
     versionId: versionIds[index],
-    items: index ? [fact('server', 'professional', '服务端', { overdue: true, workingDays: 2 })] : facts,
+    items: (index ? [fact('server', 'professional', '服务端', { overdue: true, workingDays: 2 })] : facts).map(item => item.id === 'root' ? { ...item, id: 'requirement-root' } : item.id === 'root-2' ? { ...item, id: 'requirement-root-2' } : item),
     requirements: index ? [] : [requirement, secondRequirement],
     progress: {
       coreRequirementCount: 1, foundation: { total: 1, completed: 0, percent: 0 },
@@ -125,7 +125,7 @@ const calendarFixture = {
         data = management(versionIds.indexOf(url.pathname.split('/').at(-1)));
         if (new URL(page.url()).searchParams.get('scenario') === 'actual-timeline') {
           const build = (id, values) => ({ ...fact(id, 'professional', '客户端', null), plannedStartAt: '2026-11-20', plannedDueAt: '2026-11-22', ...values });
-          data.items = [facts[0],
+          data.items = [{ ...facts[0], id: 'requirement-root' },
             build('single-day', { semantic: 'delivered', rawStatus: '已完成', timing: { development: { unknown: false, workingDays: 1, rounds: [{ start: '2026-11-23', end: '2026-11-23' }] } } }),
             build('unplanned', { plannedStartAt: null, plannedDueAt: null, planWorkingDays: null, timing: { development: { unknown: false, workingDays: 2, rounds: [{ start: '2026-11-18', end: null }] } } }),
             build('future-start', { timing: { development: { unknown: false, rounds: [{ start: '2026-12-15', end: null }] } } }),
@@ -193,7 +193,9 @@ const calendarFixture = {
     assert.equal(await page.locator('.action-risk-owner .action-owner-signals').count(),2,'executor counts stay visible');
     assert.equal(await page.locator('.action-risk-owner .avatar').count(),0,'executor cards have no avatars');
     assert.equal(await page.locator('.action-risk-owner .owner-task-link').count(),0,'executor cards do not expand task details');
-    assert.equal(await page.locator('.action-risk.high .row-link').first().getAttribute('href'), '#/requirements?version=' + versionIds[0] + '&requirement=root', 'risk task opens its requirement');
+    assert.equal(await page.locator('.action-risk-owner .owner-summary strong').count(),0,'executor names are not bold');
+    assert.equal(await page.locator('.action-risk-section').last().locator('.action-risk-owner').first().evaluate(element => getComputedStyle(element).borderTopWidth), '0px', 'executor heading has no separator');
+    assert.equal(await page.locator('.action-risk.high .row-link').first().getAttribute('href'), '#/requirements?version=' + versionIds[0] + '&requirement=requirement-root', 'risk task opens its requirement');
     assert.doesNotMatch(await page.locator('.action-risk-section').first().innerText(), /按高风险、需关注、正常形成视觉层级/);
     assert.match(await page.locator('.action-risk.high').innerText(),/接口延期/);
     assert.match(await page.locator('.action-risk.high').innerText(),/45%/);
@@ -257,18 +259,18 @@ const calendarFixture = {
     assert.deepEqual(position, { alignedRows: false, alignedColumns: true, sideBySide: true, changesBelowSignals: true });
     await page.locator('.version-requirements .version-name').first().click();
     await page.locator('.requirement-overview').waitFor();
-    assert.match(page.url(), /#\/requirements\?version=11111111-1111-1111-1111-111111111111&requirement=root/);
+    assert.match(page.url(), /#\/requirements\?version=11111111-1111-1111-1111-111111111111&requirement=requirement-root/);
     assert.match(await page.locator('.requirement-title').innerText(), /测试核心需求/);
     assert.equal(await page.locator('.requirement-picker select').count(), 1);
-    await page.locator('.requirement-picker select').selectOption('root-2');
+    await page.locator('.requirement-picker select').selectOption('requirement-root-2');
     await page.locator('.requirement-title').waitFor();
-    assert.match(page.url(), /requirement=root-2/);
+    assert.match(page.url(), /requirement=requirement-root-2/);
     assert.equal(await page.locator('.requirement-title').innerText(), '第二个核心需求');
     await page.goto(origin + '#/versions/' + versionIds[0]);
     await page.locator('.version-detail-pane').waitFor();
     await page.locator('.version-requirement-row').first().locator('td').nth(1).click();
     await page.locator('.requirement-overview').waitFor();
-    assert.match(page.url(), /#\/requirements\?version=11111111-1111-1111-1111-111111111111&requirement=root/);
+    assert.match(page.url(), /#\/requirements\?version=11111111-1111-1111-1111-111111111111&requirement=requirement-root/);
     assert.equal(await page.locator('.requirement-list').count(), 0);
     await page.goto(origin + '#/versions/' + versionIds[0]);
     await page.locator('.version-detail-pane').waitFor();
@@ -496,7 +498,7 @@ const calendarFixture = {
       await page.unroute('**/api/management/versions/*');
     }
 
-    await page.goto(origin + '/?scenario=actual-timeline#/requirements?version=' + versionIds[0] + '&requirement=root');
+    await page.goto(origin + '/?scenario=actual-timeline#/requirements?version=' + versionIds[0] + '&requirement=requirement-root');
     await page.locator('.requirement-timeline-row').first().waitFor();
     assert.equal(await page.locator('.requirement-day').count(), 10, 'Actual time extends the shared calendar, future actual starts do not');
     assert.equal(await page.locator('.requirement-actual-bar').count(), 4);
@@ -559,7 +561,7 @@ const calendarFixture = {
       await drawer.waitFor({ state: 'detached' });
     }
 
-    await page.goto(origin + '/#/requirements?version=' + versionIds[0] + '&requirement=root');
+    await page.goto(origin + '/#/requirements?version=' + versionIds[0] + '&requirement=requirement-root');
     await page.locator('.requirement-timeline-row').first().click();
     await page.getByRole('button', { name: '查看实际时间记录', exact: true }).click();
     await page.locator('.actual-time-dialog .actual-time-history').waitFor();
@@ -589,7 +591,7 @@ const calendarFixture = {
     await page.getByRole('region', { name: '任务详情列表', exact: true }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.screenshot({ path: path.join(output, 'p09-version-mobile-expanded.png') });
-    await page.goto(origin + '/#/requirements?version=' + versionIds[0] + '&requirement=root');
+    await page.goto(origin + '/#/requirements?version=' + versionIds[0] + '&requirement=requirement-root');
     await page.locator('.requirement-overview').waitFor();
     await page.screenshot({ path: path.join(output, 'p09-requirement-mobile.png'), fullPage: true });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -657,7 +659,7 @@ const calendarFixture = {
     await page.route('**/api/me', route => route.fulfill({ json: { id: 'owner', displayName: '测试所有者', role: 'owner', csrf: 'fake-csrf' } }));
     await page.route('**/api/management/versions/*', route => route.fulfill({ json: management(versionIds.indexOf(new URL(route.request().url()).pathname.split('/').at(-1))) }));
     const openActual = async () => {
-      await page.goto(origin + '/#/requirements?version=' + versionIds[0] + '&requirement=root');
+      await page.goto(origin + '/#/requirements?version=' + versionIds[0] + '&requirement=requirement-root');
       await page.locator('.requirement-timeline-row').first().click();
       await page.getByRole('button', { name: '修改实际时间', exact: true }).click();
       await page.locator('.actual-time-dialog .actual-time-history').waitFor();
@@ -865,7 +867,7 @@ const calendarFixture = {
     feedbackMode = 'success';
     for (const width of [375,768,1440]) {
       await page.setViewportSize({width,height:1000});
-      for (const hash of ['#/action','#/versions/'+versionIds[0],'#/requirements?version='+versionIds[0]+'&requirement=root']) {
+      for (const hash of ['#/action','#/versions/'+versionIds[0],'#/requirements?version='+versionIds[0]+'&requirement=requirement-root']) {
         await page.goto(origin+hash); await page.locator(hash.startsWith('#/action')?'.action-grid':hash.startsWith('#/versions')?'.version-workspace':'.requirement-overview').waitFor();
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,width+'px feedback toolbar '+hash);
         assert.equal(await page.locator('#tb-sync').isDisabled(),false);
