@@ -216,6 +216,14 @@ const calendarFixture = {
         assert.equal(await page.locator('.action-risk .table-wrap').first().evaluate(element => element.scrollWidth > element.clientWidth), true, '375px risk table scrolls inside its card');
         assert.equal(await page.locator('.action-risk .table-wrap').first().evaluate(element => getComputedStyle(element).overflowX), 'auto');
       }
+      if (width === 1440) {
+        const ratio = await page.locator('.action-grid').evaluate(element => {
+          const main = element.querySelector('.action-main').getBoundingClientRect().width;
+          const side = element.querySelector('.action-side').getBoundingClientRect().width;
+          return main / (main + side);
+        });
+        assert.ok(Math.abs(ratio - .75) < .01, 'action center uses a 75:25 column split');
+      }
       await page.screenshot({path:path.join(output,'p09-risk-'+width+'.png'),fullPage:true});
     }
     await page.locator('.action-risk > summary').first().click();assert.equal(await page.locator('.action-risk[open]').count(),1);
@@ -260,10 +268,10 @@ const calendarFixture = {
     assert.equal(await page.locator('.version-tasks').evaluate(element => element.open), false);
     const position = await page.locator('.version-detail-layout').evaluate(element => {
       const bounds = selector => element.querySelector(selector).getBoundingClientRect();
-      const tasks = bounds('.version-tasks'), changes = bounds('.version-changes'), requirements = bounds('.version-requirements'), signals = bounds('.version-signal-list');
-      return { alignedRows: Math.abs(tasks.top - changes.top) < 1, alignedColumns: Math.abs(tasks.left - requirements.left) < 1, sideBySide: tasks.right <= changes.left, changesBelowSignals: changes.top > signals.bottom };
+      const tasks = bounds('.version-tasks'), changes = bounds('.version-changes'), requirements = bounds('.version-requirements'), signals = bounds('.version-signal-list'), main = bounds('.version-detail-main'), side = bounds('.version-detail-side');
+      return { alignedRows: Math.abs(tasks.top - changes.top) < 1, alignedColumns: Math.abs(tasks.left - requirements.left) < 1, sideBySide: tasks.right <= changes.left, changesBelowSignals: changes.top > signals.bottom, ratio: main.width / (main.width + side.width) };
     });
-    assert.deepEqual(position, { alignedRows: false, alignedColumns: true, sideBySide: true, changesBelowSignals: true });
+    assert.deepEqual({ ...position, ratio: Math.abs(position.ratio - .75) < .01 }, { alignedRows: false, alignedColumns: true, sideBySide: true, changesBelowSignals: true, ratio: true });
     await page.locator('.version-requirements .version-name').first().click();
     await page.locator('.requirement-overview').waitFor();
     assert.match(page.url(), /#\/requirements\?version=11111111-1111-1111-1111-111111111111&requirement=requirement-root/);

@@ -224,7 +224,7 @@ td.empty-cell { padding: 28px 14px; color: var(--ink-3); text-align: center; }
 .version-kpis .metric-value { margin: 6px 0 0; color: #344054; font-size: 27px; line-height: 34px; font-weight: 600; letter-spacing: -.6px; }
 .version-kpis .metric-value.muted { color: var(--ink-3); }
 .version-kpis .metric-detail { margin-top: 4px; color: #737e91; font-size: 10px; line-height: 18px; }
-.version-detail-layout { display: grid; grid-template-columns: minmax(0, 65fr) minmax(0, 35fr); gap: 18px; align-items: start; margin-bottom: 18px; }
+.version-detail-layout { display: grid; grid-template-columns: minmax(0, 75fr) minmax(0, 25fr); gap: 18px; align-items: start; margin-bottom: 18px; }
 .version-detail-main, .version-detail-side { display: grid; gap: 18px; min-width: 0; align-content: start; }
 .version-detail-main > .card, .version-detail-side > .card { margin-top: 0; }
 .task-summary { display: flex; min-height: 32px; align-items: center; gap: 10px; cursor: pointer; list-style: none; }
@@ -401,7 +401,7 @@ td.empty-cell { padding: 28px 14px; color: var(--ink-3); text-align: center; }
 .action-page .metric-value.red { color: #b83b5b; }
 .action-page .metric-value.amber { color: #986b32; }
 .action-page .metric-detail { margin-top: 8px; }
-.action-grid { display: grid; grid-template-columns: minmax(0,70fr) minmax(0,30fr); gap: 18px; }
+.action-grid { display: grid; grid-template-columns: minmax(0,75fr) minmax(0,25fr); gap: 18px; }
 .action-main, .action-side { min-width: 0; }
 .action-section { padding: 18px; border-color: #e5eaf4; box-shadow: none; }
 .action-section + .action-section { margin-top: 18px; }
