@@ -1195,11 +1195,11 @@ const calendarFixture = {
           const rect = element.getBoundingClientRect();
           return { left: rect.left, right: rect.right, overflow: element.scrollWidth > element.clientWidth };
         });
-        assert.ok(Math.abs(bounds.left) < 1 && bounds.right <= width && !bounds.overflow, width + 'px anomaly drawer stays on the left');
+        assert.ok(bounds.left >= 0 && Math.abs(bounds.right - width) < 1 && !bounds.overflow, width + 'px anomaly drawer stays on the right');
       }
       await drawer.locator('.panel-title').click();
       assert.equal(await drawer.isVisible(), true);
-      if (index === 0) await page.mouse.click(1300, 200);
+      if (index === 0) await page.mouse.click(230, 200);
       else if (index === 1) await page.keyboard.press('Escape');
       else await drawer.getByRole('button', { name: '关闭', exact: true }).click();
       await drawer.waitFor({ state: 'detached' });

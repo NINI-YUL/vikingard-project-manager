@@ -1939,8 +1939,7 @@ async function renderAnomalies(current, view) {
     for (const trigger of [number.firstElementChild, title.firstElementChild, actions.firstElementChild]) {
       trigger.addEventListener('click', event => {
         event.preventDefault();
-        const dialog = openTaskDrawer(context.version, { items: [] }, context.management, { ...current, taskId: item.sourceTaskId }, { returnFocus: trigger, onSaved: () => route() });
-        dialog.classList.add('anomaly-task-dialog');
+        openTaskDrawer(context.version, { items: [] }, context.management, { ...current, taskId: item.sourceTaskId }, { returnFocus: trigger, onSaved: () => route() });
       });
     }
     return row;
