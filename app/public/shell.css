@@ -1049,11 +1049,9 @@ body.v2-page {
 .personnel-page .person-switch.active b { color:#3e5abd; font-weight:600; }
 .personnel-page .person-switch.active span { color:#536a9d; }
 .personnel-page .person-switch:hover { background:#f5f7fc; }
-.personnel-page .person-collapsed-name { display:none; }
 .personnel-page .person-rail-collapsed .person-rail { padding:7px; }
 .personnel-page .person-rail-collapsed .person-rail-head { margin:0; }
 .personnel-page .person-rail-collapsed .person-rail-title { display:none; }
-.personnel-page .person-rail-collapsed .person-collapsed-name { display:block; margin-top:12px; writing-mode:vertical-rl; color:#536a9d; font-size:11px; }
 .personnel-page .breadcrumbs { font-size:11px; line-height:20px; color:#737e91; gap:8px; margin-bottom:11px; }
 .personnel-page .person-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
 .personnel-page .person-title { font-size:24px; line-height:32px; font-weight:600; letter-spacing:-.5px; color:#344054; margin:2px 0 4px; }
@@ -1098,6 +1096,7 @@ body.v2-page {
 .personnel-page .person-change::before { content:''; position:absolute; left:-18px; top:6px; width:6px; height:6px; border:1px solid #aebcd6; border-radius:50%; background:var(--surface); }
 .personnel-page .person-change time { font-size:10px; font-weight:400; color:#737e91; }
 .personnel-page .person-change .note { font-size:11px; line-height:19px; color:#536078; margin-top:3px; }
+.personnel-page .person-change-task { font-size:10px; line-height:18px; color:#737e91; overflow-wrap:anywhere; }
 .personnel-page .person-observed { color:#98a2b3; font-size:10px; }
 .personnel-page .person-history-link { display:inline-block; border:0; background:none; padding:0; font-family:inherit; font-size:11px; line-height:20px; margin-top:12px; cursor:pointer; }
 .personnel-page .person-history-dialog .actual-time-body { overflow:auto; }
@@ -1115,7 +1114,6 @@ body.v2-page {
   .personnel-page .person-group-title { margin:0 0 5px; }
   .personnel-page .person-switch { min-height:58px; margin:0; padding:9px; }
   .personnel-page .person-rail-collapsed .person-rail { width:44px; padding:7px; }
-  .personnel-page .person-rail-collapsed .person-collapsed-name { display:none; }
   .personnel-page .person-rail-collapsed .person-rail-head { margin:0; }
   .personnel-page .person-title { font-size:22px; }
   .personnel-page .person-kpis { grid-template-columns:1fr 1fr; gap:8px; margin-bottom:14px; }

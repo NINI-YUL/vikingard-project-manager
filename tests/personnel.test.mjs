@@ -1,3 +1,4 @@
+import {managementResults} from '../app/management.mjs';
 import {positions} from '../app/position-catalog.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -5,7 +6,7 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import {personnelSummary,readPersonnel,setPersonnelPosition} from '../app/personnel.mjs';
 import {readJson} from '../app/config.mjs';
 import {poolFor,migrate} from '../app/database.mjs';
-import {bootstrap,establishSession,authenticate} from '../app/security.mjs';
+import {bootstrap,establishSession,authenticate,changePerson} from '../app/security.mjs';
 import {enrollVersion,syncVersion} from '../app/version-source.mjs';
 import {createApplication} from '../app/server.mjs';
 const person={id:'person',display_name:'同名',position:'测试',active:true,identity_enabled:true,confirmed:true};
@@ -61,7 +62,7 @@ test('personnel PostgreSQL: configured people only, viewer reads, truthful histo
   assert.equal((await read({personId:viewer.id})).position,null);
   assert.equal(await migrate(pool),0,'migration repeat is idempotent');
   await assert.rejects(setPersonnelPosition(pool,viewer,viewer.id,{position:'测试',reason:'越权'},'fake'),{status:403});
-  for(const input of [{position:'x'.repeat(51),reason:'过长'},{position:'测试',reason:''},{position:'测试\n岗位',reason:'非法字符'},{position:'测试',reason:'非法字段',role:'owner'}])await assert.rejects(setPersonnelPosition(pool,owner,viewer.id,input,'fake'),{status:400});
+  for(const input of [{position:'x'.repeat(51),reason:'过长'},{position:'测试',reason:123},{position:'测试\n岗位',reason:'非法字符'},{position:'测试',reason:'非法字段',role:'owner'}])await assert.rejects(setPersonnelPosition(pool,owner,viewer.id,input,'fake'),{status:400});
   await assert.rejects(setPersonnelPosition(pool,owner,viewer.id,{position:'测试',reason:'跨企业'},'another-corp'),{status:404});
   assert.deepEqual(positions,['测试','策划','客户端','服务端','美术','运营','PM','UI','动效']);
   for(const position of positions){await setPersonnelPosition(pool,owner,viewer.id,{position,reason:'验证岗位下拉选项'},'fake');assert.equal((await read()).people[0].position,position);}
@@ -69,16 +70,31 @@ test('personnel PostgreSQL: configured people only, viewer reads, truthful histo
   await pool.query('UPDATE people SET position=$2 WHERE id=$1',[viewer.id,'历史自定义岗位']);assert.equal((await read({personId:viewer.id})).position,'历史自定义岗位','existing values are not silently rewritten');
   await setPersonnelPosition(pool,owner,viewer.id,{position:' 测试 ',reason:'隔离岗位配置'},'fake');
   assert.equal((await read()).people[0].position,'测试');
+  await setPersonnelPosition(pool,owner,viewer.id,{position:'UI'},'fake');
+  assert.equal((await pool.query("SELECT reason FROM audit_events WHERE subject_id=$1 AND action='personnel.position.change' ORDER BY occurred_at DESC,id DESC LIMIT 1",[viewer.id])).rows[0].reason,'调整岗位归属');
+  await setPersonnelPosition(pool,owner,viewer.id,{position:'测试',reason:''},'fake');
+  await changePerson(pool,owner.id,people.other.id,{role:'admin'},'access');
+  await changePerson(pool,owner.id,people.other.id,{mappingEnabled:false},'identity');
+  await changePerson(pool,owner.id,people.other.id,{mappingEnabled:true,reason:''},'identity');
+  const editAudit=(await pool.query("SELECT action,reason FROM audit_events WHERE subject_id=$1 AND action IN ('access.change','identity.change')",[people.other.id])).rows;
+  assert.ok(editAudit.some(e=>e.action==='access.change'&&e.reason==='调整系统权限'));assert.ok(editAudit.filter(e=>e.action==='identity.change').every(e=>e.reason==='调整身份配置'));
+
   assert.ok((await read({personId:viewer.id,history:true})).items.some(e=>e.kind==='position'&&e.text.includes('测试')));
   const detail=await read({personId:viewer.id});assert.equal(detail.items.length,3);assert.equal(detail.metrics.concurrency,3);assert.equal(detail.metrics.overdue,1);assert.equal(detail.metrics.dueSoon,2);assert.equal(detail.requirementCount,1);assert.equal(detail.deliveryStatus,'none');assert.ok(detail.changes.length<=5);assert.ok(detail.changes.every(c=>!c.text.includes('任务6')));
   const unknown=await read({personId:people.other.id});assert.equal(unknown.metrics.inHand,null);assert.equal(unknown.mappingStatus,'pending');assert.equal(unknown.items.length,0);
+  const calls=[];const traced={async connect(){const client=await pool.connect();return {query(...args){calls.push(args);return client.query(...args);},release(){client.release();}};}};
+  await readPersonnel(traced,viewer,{corpId:'fake',personId:viewer.id,history:true});assert.equal(calls.some(([sql])=>sql.includes('source_activities')||sql.includes('management_state')),false,'history skips management/timing reads');
+  calls.length=0;const projected=await readPersonnel(traced,viewer,{corpId:'fake',personId:viewer.id});assert.equal(calls.some(([sql])=>sql.includes('FROM source_activities')||sql.includes('FROM actual_time_corrections')),false,'personnel skips unused actual-time reads');assert.ok(projected.items.every(item=>!Object.hasOwn(item,'timing')&&!Object.hasOwn(item,'sourceTiming')),'omitted actual times are not fabricated');
+  const complete=await managementResults(pool,managed.id,new Date('2026-12-01T02:00:00Z'));
+  for(const item of projected.items){const original=complete.items.find(f=>f.id===item.id);assert.ok(original.timing);for(const field of ['semantic','plannedStartAt','plannedDueAt','due','risk','planWorkingDays','rawStatus','functionName'])assert.deepEqual(item[field],original[field],field+' unchanged by personnel projection');}
+
   const initialHistory=await read({personId:viewer.id,history:true});await syncVersion(pool,managed.id,async()=>source,options);assert.equal((await read({personId:viewer.id,history:true})).items.length,initialHistory.items.length,'no-change sync creates no personnel changes');
   source.items[1].plannedDueAt='2026-12-03';await syncVersion(pool,managed.id,async()=>source,options);
-  const history=await read({personId:viewer.id,history:true});assert.ok(history.items.some(e=>e.text.startsWith('计划时间调整')));assert.ok(history.items.filter(e=>e.kind==='observation').every(e=>e.at));
+  const history=await read({personId:viewer.id,history:true});assert.ok(history.items.some(e=>e.text.startsWith('计划时间调整')));assert.ok(history.items.filter(e=>e.kind==='observation').every(e=>e.at));assert.ok(history.items.some(e=>e.taskNumber==='107001'&&e.uniqueIdPrefix==='Viking'));
   const item=(await pool.query('SELECT id FROM work_items WHERE source_task_id=$1',['1'.repeat(24)])).rows[0];
   const job=randomUUID();await pool.query("INSERT INTO notification_jobs(id,work_item_id,kind,recipient_person_id,recipient_union_id,form_url,status,source_key) VALUES($1,$2,'initial',$3,'NEVER_EXPOSE_UNION','https://example.invalid/form','planned','test')",[job,item.id,viewer.id]);
   await pool.query("INSERT INTO notification_attempts(id,job_id,result) VALUES($1,$2,'failed')",[randomUUID(),job]);
-  const before=await pool.query('SELECT count(*)::int AS n FROM audit_events');const delivered=await read({personId:viewer.id});assert.equal(delivered.deliveryStatus,'failed');assert.ok(delivered.changes.some(e=>e.kind==='delivery'));
+  const before=await pool.query('SELECT count(*)::int AS n FROM audit_events');const delivered=await read({personId:viewer.id});assert.equal(delivered.deliveryStatus,'failed');assert.ok(delivered.changes.some(e=>e.kind==='delivery'&&e.taskNumber==='107001'&&e.uniqueIdPrefix==='Viking'));
   const after=await pool.query('SELECT count(*)::int AS n FROM audit_events');assert.equal(before.rows[0].n,after.rows[0].n,'read does not write audit');assert.doesNotMatch(JSON.stringify(delivered),/NEVER_EXPOSE_UNION|form_url|recipient_union_id/);
   await assert.rejects(read({personId:randomUUID()}),{status:404});await assert.rejects(read({versionId:randomUUID()}),{status:404});await assert.rejects(read({personId:'invalid'}),{status:400});
   const config={origin:'http://127.0.0.1',loginEnabled:true,dingtalk:{corpId:'fake'}};server=createApplication(pool,config);await new Promise(r=>server.listen(0,'127.0.0.1',r));config.origin='http://127.0.0.1:'+server.address().port;

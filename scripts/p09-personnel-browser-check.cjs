@@ -12,7 +12,7 @@ const people=[{id:personId,name:'林舟',position:'测试',mappingStatus:'confir
 const task=(id,extra={})=>({id,sourceTaskId:id,parentSourceTaskId:'root',kind:'professional',typeName:'子需求',key:'107055',title:'真实核心任务'+id,versionId,versionName:'v1.0.1_迭代测试（调试用保留版本）_长名称abcdefghijklmnopqrstuvwxyz',uniqueIdPrefix:'Viking',requirementId:'root-db',requirementTitle:'真实需求',executorSourceId:'source-person',rawStatus:'开发中',semantic:'developing',sourcePresence:'current',functionName:'客户端',plannedStartAt:'2026-11-20',plannedDueAt:'2026-12-03',due:{overdue:false,dueSoon:true},issues:[],timing:{development:{},test:{}},risk:{feedback:{progressPercent:70}},...extra});
 const tasks=[task('overdue',{due:{overdue:true,dueSoon:false}}),task('soon',{functionName:'服务端'}),task('pending',{risk:{feedback:null}})];
 const root={id:'root-db',sourceTaskId:'root',key:'107000',title:'真实需求',kind:'requirement'};
-const changes=Array.from({length:5},(_,i)=>({id:'change'+i,at:'2026-12-01T02:0'+i+':00Z',text:'本人相关变化'+i,kind:i?'feedback':'observation'}));
+const changes=Array.from({length:5},(_,i)=>({id:'change'+i,at:'2026-12-01T02:0'+i+':00Z',text:'本人相关变化'+i,taskNumber:'107055',uniqueIdPrefix:'Viking',sourceTaskId:'overdue',kind:i?'feedback':'observation'}));
 let browser,server;
 (async()=>{try{
  const {createApplication}=await import(pathToFileURL(path.join(__dirname,'../app/server.mjs')).href);
@@ -53,6 +53,9 @@ let browser,server;
  assert.deepEqual(await page.locator('.person-tasks tbody td:last-child').allTextContents(),['70%','70%','待反馈']);
  assert.match(await page.locator('.person-sub').innerText(),/人员映射已确认.*消息投递失败/);
  assert.equal(await page.locator('.person-recent .person-change').count(),5);
+ assert.deepEqual(await page.locator('.person-recent .person-change-task').allTextContents(),Array(5).fill('Viking-107055'));
+ assert.equal(await page.locator('.person-heading .note').count(),0);
+ assert.equal(await page.locator('.person-collapsed-name').count(),0);
  assert.equal(await page.locator('.person-recent').getByText('当前管理信号').count(),0);
  const dateColors=await page.locator('.person-tasks tbody td:nth-child(4)').evaluateAll(cells=>cells.map(e=>getComputedStyle(e).color));
  assert.deepEqual(dateColors,['rgb(169, 62, 88)','rgb(36, 116, 84)','rgb(36, 116, 84)']);
@@ -119,7 +122,7 @@ let browser,server;
  const openHistory=page.locator('.person-recent').getByRole('button',{name:'查看完整历史',exact:true});
  const detailUrl=page.url();await openHistory.click();
  const historyDialog=page.getByRole('dialog',{name:'人员变化历史',exact:true});
- await historyDialog.getByRole('button',{name:'下一页',exact:true}).waitFor();assert.equal(page.url(),detailUrl);assert.equal(await historyDialog.locator('.person-change').count(),5);
+ await historyDialog.getByRole('button',{name:'下一页',exact:true}).waitFor();assert.equal(page.url(),detailUrl);assert.equal(await historyDialog.locator('.person-change').count(),5);assert.equal(await historyDialog.locator('.person-change-task').first().innerText(),'Viking-107055');
  await historyDialog.getByRole('button',{name:'下一页',exact:true}).click();await historyDialog.getByRole('button',{name:'上一页',exact:true}).waitFor();
  await historyDialog.getByRole('button',{name:'上一页',exact:true}).click();await historyDialog.getByRole('button',{name:'下一页',exact:true}).waitFor();
  await historyDialog.locator('.person-change').first().click();assert.equal(await historyDialog.isVisible(),true,'dialog content click keeps history open');

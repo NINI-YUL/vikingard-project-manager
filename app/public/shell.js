@@ -1860,7 +1860,6 @@ function renderPeople(current, view) {
   const rail = node('aside', 'person-rail'); rail.setAttribute('aria-label', '人员列表');
   const railHead = node('div', 'person-rail-head'), railTitle = node('div', 'person-rail-title');
   railTitle.append(node('span', null, '人员列表'));
-  const collapsedName = node('span', 'person-collapsed-name');
   const toggle = button('', () => { state.personRailCollapsed = !state.personRailCollapsed; updateRail(); }, 'person-rail-toggle');
   const updateRail = () => {
     workspace.classList.toggle('person-rail-collapsed', state.personRailCollapsed);
@@ -1870,7 +1869,7 @@ function renderPeople(current, view) {
     railList.hidden = state.personRailCollapsed;
   };
   const railList = node('div', 'person-rail-list'); railList.append(loading('正在加载人员…'));
-  railHead.append(railTitle, toggle); rail.append(railHead, collapsedName, railList);
+  railHead.append(railTitle, toggle); rail.append(railHead, railList);
   const pane = node('section', 'person-pane'); pane.setAttribute('aria-label', '人员详情'); pane.setAttribute('aria-live', 'polite');
   const kpis = node('div', 'person-kpis');
   const fillMetrics = data => {
@@ -1895,7 +1894,7 @@ function renderPeople(current, view) {
     const crumbs = node('div', 'breadcrumbs');
     crumbs.append(link('行动中心', '#/action'), node('span', null, '/'), node('span', null, current.versionId ? state.versions?.find(v => v.id === current.versionId)?.displayName || '所选版本' : '全部活跃版本'), node('span', null, '/'), node('b', null, data.name || '姓名待确认'));
     const heading = node('div', 'person-heading'), title = node('div');
-    title.append(node('div', 'note', '人员'), node('h1', 'person-title', data.name || '姓名待确认'));
+    title.append(node('h1', 'person-title', data.name || '姓名待确认'));
     const mapping = { confirmed: '人员映射已确认', pending: '人员映射待确认', disabled: '人员映射已停用' }[data.mappingStatus] || '人员映射状态未知';
     const delivery = { none: '尚无消息投递记录', sent: '最近消息已发送', failed: '最近消息投递失败', unknown: '消息投递结果未知', unavailable: '钉钉消息不可投递或身份待核对' }[data.deliveryStatus] || '消息投递状态未知';
     title.append(node('p', 'person-sub', (data.position || '岗位待配置') + ' · ' + mapping + ' · ' + delivery));
@@ -1918,6 +1917,7 @@ function renderPeople(current, view) {
     for (const event of events) {
       const entry = node('div', 'person-change');
       entry.append(node('time', null, formatRiskDateTime(event.at)), node('div', 'note', event.text || '变化内容未知'));
+      if (event.sourceTaskId) entry.append(node('div', 'task-number person-change-task', formatTaskNumber(event.taskNumber, event.uniqueIdPrefix)));
       if (event.kind === 'observation') entry.append(node('div', 'person-observed', '系统观察时间'));
       list.append(entry);
     }
@@ -2018,7 +2018,6 @@ function renderPeople(current, view) {
         }
         railList.append(group);
       }
-      collapsedName.textContent = selected.name; collapsedName.title = selected.name;
       if (current.personId !== selected.id) history.replaceState(null, '', peopleHash(selected.id, current.versionId, current.tab));
       await loadDetail(selected);
     } catch (error) { if (live()) { railList.replaceChildren(errorCard('人员列表读取失败：' + error.message, loadDirectory)); fillMetrics(null); main.replaceChildren(node('h2', 'section-title', '当前承担的核心专业子单'), node('p', 'note', '人员列表未取得')); recent.replaceChildren(node('h2', 'section-title', '最近变化'), node('p', 'note', '变化记录未知')); } }
@@ -2654,7 +2653,8 @@ async function renderConfig(view, current) {
       active = node('input'); active.type = 'checkbox'; active.checked = person.active; field('启用人员', active);
       mapping = node('input'); mapping.type = 'checkbox'; mapping.checked = person.mappingEnabled; field('启用身份映射', mapping);
     }
-    const reason = node('textarea', 'input'); reason.required = true; reason.maxLength = 500; field('变更依据与原因', reason);
+    const reason = node('textarea', 'input');
+    if (!person) { reason.required = true; reason.maxLength = 500; field('变更依据与原因', reason); }
     body.append(node('p', 'note person-dialog-note', kind === 'position' ? '从已确认的岗位选项中选择；选择岗位待配置可清空，不从工单推断，不改变系统权限。' : person ? '保存权限或身份变更会撤销该人员旧会话。最后一名有效所有者不能降级或停用。' : '登记后无后台权限，须由所有者明确授权。不按姓名自动匹配身份。'));
     const error = node('p', 'error-box'); error.hidden = true; error.setAttribute('role', 'alert');
     body.append(error); form.append(body);
@@ -2667,7 +2667,7 @@ async function renderConfig(view, current) {
         else {
           const changes = kind === 'position' ? { position: position.value.trim() || null } : kind === 'role' ? { role: role.value } : { active: active.checked, mappingEnabled: mapping.checked };
           if (Object.entries(changes).every(([key, value]) => value === person[key])) throw new Error('没有修改配置。');
-          await api(kind === 'position' ? '/api/personnel/' + person.id + '/position' : '/api/' + (kind === 'role' ? 'access/' : 'identities/') + person.id, { method: 'PATCH', body: { ...changes, ...(kind === 'position' ? { position: position.value.trim() } : {}), reason: reason.value } });
+          await api(kind === 'position' ? '/api/personnel/' + person.id + '/position' : '/api/' + (kind === 'role' ? 'access/' : 'identities/') + person.id, { method: 'PATCH', body: { ...changes, ...(kind === 'position' ? { position: position.value.trim() } : {}) } });
         }
         personEditor.close(); feedback.textContent = kind === 'position' ? '岗位归属已保存。' : person ? '变更已保存，目标人员旧会话已撤销。' : '身份已登记，尚无后台权限。';
         if (kind !== 'position' && person?.id === state.actor.id) { location.reload(); return; }
