@@ -1,3 +1,4 @@
+import {positions} from '../app/position-catalog.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -62,6 +63,10 @@ test('personnel PostgreSQL: configured people only, viewer reads, truthful histo
   await assert.rejects(setPersonnelPosition(pool,viewer,viewer.id,{position:'测试',reason:'越权'},'fake'),{status:403});
   for(const input of [{position:'x'.repeat(51),reason:'过长'},{position:'测试',reason:''},{position:'测试\n岗位',reason:'非法字符'},{position:'测试',reason:'非法字段',role:'owner'}])await assert.rejects(setPersonnelPosition(pool,owner,viewer.id,input,'fake'),{status:400});
   await assert.rejects(setPersonnelPosition(pool,owner,viewer.id,{position:'测试',reason:'跨企业'},'another-corp'),{status:404});
+  assert.deepEqual(positions,['测试','策划','客户端','服务端','美术','运营','PM','UI','动效']);
+  for(const position of positions){await setPersonnelPosition(pool,owner,viewer.id,{position,reason:'验证岗位下拉选项'},'fake');assert.equal((await read()).people[0].position,position);}
+  await assert.rejects(setPersonnelPosition(pool,owner,viewer.id,{position:'其他岗位',reason:'不在选项中'},'fake'),{status:400});assert.equal((await read()).people[0].position,'动效');
+  await pool.query('UPDATE people SET position=$2 WHERE id=$1',[viewer.id,'历史自定义岗位']);assert.equal((await read({personId:viewer.id})).position,'历史自定义岗位','existing values are not silently rewritten');
   await setPersonnelPosition(pool,owner,viewer.id,{position:' 测试 ',reason:'隔离岗位配置'},'fake');
   assert.equal((await read()).people[0].position,'测试');
   assert.ok((await read({personId:viewer.id,history:true})).items.some(e=>e.kind==='position'&&e.text.includes('测试')));

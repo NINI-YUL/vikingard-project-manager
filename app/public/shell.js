@@ -1,3 +1,4 @@
+import { positions as POSITION_NAMES } from '../position-catalog.mjs';
 import { setupManagement } from './management-ui.js';
 import { functions as FUNCTION_NAMES } from '../function-catalog.mjs';
 const ROLE_NAMES = { none: '无后台权限', viewer: '查看者', admin: '系统管理员', owner: '系统所有者' };
@@ -2639,7 +2640,12 @@ async function renderConfig(view, current) {
       identity = node('input', 'input'); identity.required = true; identity.maxLength = 200; identity.autocomplete = 'off'; field('已核实的钉钉 Union ID', identity);
       confirmed = node('input'); confirmed.type = 'checkbox'; confirmed.required = true; field('已核对当前企业及该人员的可信身份', confirmed);
     } else if (kind === 'position') {
-      position = node('input', 'input'); position.maxLength = 50; position.value = person.position || ''; field('岗位归属', position);
+      position = node('select', 'select');
+      for (const value of ['', ...POSITION_NAMES]) { const option = node('option', null, value || '岗位待配置'); option.value = value; position.append(option); }
+      if (person.position && !POSITION_NAMES.includes(person.position)) {
+        const legacy = node('option', null, person.position + '（原配置，请重新选择）'); legacy.value = person.position; legacy.disabled = true; position.append(legacy);
+      }
+      position.value = person.position || ''; field('岗位归属', position);
     } else if (kind === 'role') {
       role = node('select', 'select');
       for (const [value, title] of Object.entries(ROLE_NAMES)) { const option = node('option', null, title); option.value = value; role.append(option); }
@@ -2649,7 +2655,7 @@ async function renderConfig(view, current) {
       mapping = node('input'); mapping.type = 'checkbox'; mapping.checked = person.mappingEnabled; field('启用身份映射', mapping);
     }
     const reason = node('textarea', 'input'); reason.required = true; reason.maxLength = 500; field('变更依据与原因', reason);
-    body.append(node('p', 'note person-dialog-note', kind === 'position' ? '岗位由人员配置明确维护；留空显示岗位待配置，不从工单推断，不改变系统权限。' : person ? '保存权限或身份变更会撤销该人员旧会话。最后一名有效所有者不能降级或停用。' : '登记后无后台权限，须由所有者明确授权。不按姓名自动匹配身份。'));
+    body.append(node('p', 'note person-dialog-note', kind === 'position' ? '从已确认的岗位选项中选择；选择岗位待配置可清空，不从工单推断，不改变系统权限。' : person ? '保存权限或身份变更会撤销该人员旧会话。最后一名有效所有者不能降级或停用。' : '登记后无后台权限，须由所有者明确授权。不按姓名自动匹配身份。'));
     const error = node('p', 'error-box'); error.hidden = true; error.setAttribute('role', 'alert');
     body.append(error); form.append(body);
     const actions = node('div', 'section-actions person-dialog-actions'); const save = button('确认保存', () => {}, 'button primary'); save.type = 'submit';

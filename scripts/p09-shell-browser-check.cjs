@@ -1130,12 +1130,29 @@ const calendarFixture = {
     await personEditor.waitFor({ state: 'hidden' });
     assert.deepEqual(permissionWrites, [{ role: 'admin', reason: '隔离权限修改' }]);
     await personRow.getByRole('button', { name: '编辑岗位', exact: true }).click();
-    await personEditor.getByLabel('岗位归属', { exact: true }).fill('测试');
+    assert.equal(await personEditor.getByLabel('岗位归属', { exact: true }).evaluate(e => e.tagName), 'SELECT');
+    assert.deepEqual(await personEditor.getByLabel('岗位归属', { exact: true }).locator('option').allTextContents(), ['岗位待配置', '测试', '策划', '客户端', '服务端', '美术', '运营', 'PM', 'UI', '动效']);
+    await personEditor.getByLabel('岗位归属', { exact: true }).selectOption('测试');
     await personEditor.getByLabel('变更依据与原因', { exact: true }).fill('确认岗位归属');
     await personEditor.getByRole('button', { name: '确认保存', exact: true }).click();
     await personEditor.waitFor({ state: 'hidden' });
     assert.deepEqual(positionWrites, [{ position: '测试', reason: '确认岗位归属' }]);
     assert.equal(peopleRecords[1].role, 'admin', 'position edit cannot change access role');
+    await personRow.getByRole('button', { name: '编辑岗位', exact: true }).click();
+    assert.equal(await personEditor.getByLabel('岗位归属', { exact: true }).inputValue(), '测试');
+    await personEditor.getByLabel('岗位归属', { exact: true }).selectOption('');
+    await personEditor.getByLabel('变更依据与原因', { exact: true }).fill('清空岗位');
+    await personEditor.getByRole('button', { name: '确认保存', exact: true }).click();await personEditor.waitFor({ state: 'hidden' });
+    assert.deepEqual(positionWrites[1], { position: '', reason: '清空岗位' });
+    peopleRecords[1].position = '旧岗位名称';
+    await page.locator('#mg-refresh').click();await personRow.locator('td').nth(1).getByText('旧岗位名称', { exact: true }).waitFor();
+    await personRow.getByRole('button', { name: '编辑岗位', exact: true }).click();
+    assert.equal(await personEditor.getByLabel('岗位归属', { exact: true }).inputValue(), '旧岗位名称');
+    const legacySelection = await personEditor.getByLabel('岗位归属', { exact: true }).evaluate(e => ({ value: e.value, selected: [...e.selectedOptions].map(o => ({ value: o.value, disabled: o.disabled })) }));
+    assert.deepEqual(legacySelection, { value: '旧岗位名称', selected: [{ value: '旧岗位名称', disabled: true }] });
+    await personEditor.getByRole('button', { name: '取消', exact: true }).click();
+    assert.equal(peopleRecords[1].position, '旧岗位名称', 'opening/cancelling does not overwrite legacy data');
+
     assert.match(await personRow.innerText(), /测试/);
 
     await personRow.getByRole('button', { name: '编辑身份', exact: true }).click();

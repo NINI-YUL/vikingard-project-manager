@@ -1,3 +1,4 @@
+import {positions} from './position-catalog.mjs';
 import {transaction} from './database.mjs';
 import {Denied,requireRole,requireCurrentRole} from './security.mjs';
 import {managementResultsFromClient} from './management.mjs';
@@ -115,6 +116,7 @@ export async function setPersonnelPosition(pool,actor,personId,input,corpId) {
   requireRole(actor,'owner');
   if(!uuid(personId)||!input||Object.keys(input).some(k=>!['position','reason'].includes(k))||typeof input.position!=='string'||input.position.length>50||/[\x00-\x1f\x7f]/.test(input.position)||typeof input.reason!=='string'||!input.reason.trim()||input.reason.length>500||/[\x00-\x1f\x7f]/.test(input.reason))throw new Denied(400,'请填写有效岗位及修改原因；岗位最多50个字符');
   const position=input.position.trim()||null;
+  if(position!==null&&!positions.includes(position))throw new Denied(400,'请选择有效的岗位选项');
   return transaction(pool,async client=>{
     await requireCurrentRole(client,actor.id,'owner');
     const person=(await client.query('SELECT p.id,p.position FROM people p JOIN identity_mappings i ON i.person_id=p.id WHERE p.id=$1 AND i.corp_id=$2 FOR UPDATE OF p',[personId,corpId])).rows[0];
