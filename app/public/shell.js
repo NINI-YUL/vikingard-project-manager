@@ -166,6 +166,7 @@ export function actualTimelineSpan(item, todayKey = dayKey(new Date()), now = ne
   const timing = item.typeName?.includes('测试') ? item.timing?.test : item.timing?.development;
   const rounds = Array.isArray(timing?.rounds) ? timing.rounds : [];
   if (!rounds.length) return { state: item.semantic === 'not_started' ? 'not_started' : 'unknown' };
+  if (rounds.every(round => !round.start) && dayKey(rounds.at(-1).end)) return { state: 'unknown', end: rounds.at(-1).end };
   if ((timing.unknown && !timing.dateCorrected) || !todayKey) return { state: 'unknown' };
   for (const round of rounds) {
     const start = dayKey(round?.start), end = dayKey(round?.end);
@@ -201,10 +202,15 @@ function timelineStatusText(item) {
 
 export function timelineActualText(actual) {
   if (actual.state === 'not_started') return '实：未开始';
-  if (actual.state === 'unknown') return '实：实际时间不可判断';
+  if (actual.state === 'unknown') return actual.end ? '实：未知 - ' + timelineShortDay(actual.end) : '实：实际时间不可判断';
   const end = actual.ended ? timelineShortDay(actual.end) : '';
   const suffix = actual.completed ? (actual.workingDays !== null && actual.workingDays !== undefined ? '已完成 ' + actual.workingDays + ' 个工作日' : actual.durationUnverified ? '已完成' : '已完成 · 工作日未知') : actual.ended ? '实际已结束，状态未完成' : actual.terminal ? '结束时间缺失' : actual.durationUnverified ? '进行中' : actual.workingDays === null || actual.workingDays === undefined ? '进行中 · 历时未知' : '已进行 ' + actual.workingDays + ' 工作日';
   return '实：' + timelineShortDay(actual.start) + ' - ' + end + ' · ' + suffix + (actual.durationUnverified ? ' · 历时待核实' : '');
+}
+
+export function stagePlannedCompletionText(stage) {
+  const { latestDate = null, unknownCount = 0 } = stage?.plannedCompletion ?? {};
+  return (latestDate || '') + (unknownCount ? '（' + unknownCount + '个未知）' : '') || '/';
 }
 
 export function sortTimelineItems(items) {
@@ -622,6 +628,8 @@ function syncVersionSelect(route) {
 async function route() {
   if (!state.actor) return;
   const revision = ++state.routeRevision;
+  $('requirement-switcher').replaceChildren();
+  $('requirement-switcher').hidden = true;
   clearMessage();
   const current = parseHash(location.hash);
   if (!location.hash) history.replaceState(null, '', '#/action');
@@ -643,6 +651,11 @@ async function route() {
   }
   if (!state.actor || revision !== state.routeRevision) return;
   view.replaceChildren(...content.childNodes);
+  const requirementPicker = view.querySelector('.requirement-picker');
+  if (requirementPicker) {
+    $('requirement-switcher').append(requirementPicker);
+    $('requirement-switcher').hidden = false;
+  }
   view.focus({ preventScroll: true });
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
@@ -1000,7 +1013,7 @@ async function renderVersionDetail(current, view) {
     const reqCard = node('div', 'card version-requirements');
     const reqHead = node('div', 'section-head');
     const reqTitles = node('div');
-    reqTitles.append(node('div', 'section-title', '核心需求进展与风险'), node('div', 'note', '只展示核心需求；阶段未知保留为不可计算，不以零代替'));
+    reqTitles.append(node('div', 'section-title', '核心需求概况'));
     const reqActions = node('div', 'section-actions');
     reqActions.append(link('查看需求页', requirementsHash(version.id), 'button small'));
     reqHead.append(reqTitles, reqActions);
@@ -1021,19 +1034,19 @@ async function renderVersionDetail(current, view) {
       const foundationCell = node('td');
       foundationCell.append(node('span', 'pill ' + foundationStage.cls, foundationStage.text));
       appendStageDetails(foundationCell, requirement.stages.foundation);
-      row.append(foundationCell);
+      row.append(foundationCell, node('td', 'stage-planned-completion', stagePlannedCompletionText(requirement.stages.foundation)));
       const detailStage = requirementStage(requirement.stages.detail);
       const detailCell = node('td');
       detailCell.append(node('span', 'pill ' + detailStage.cls, detailStage.text));
       appendStageDetails(detailCell, requirement.stages.detail);
-      row.append(detailCell);
+      row.append(detailCell, node('td', 'stage-planned-completion', stagePlannedCompletionText(requirement.stages.detail)));
       const riskCell = node('td');
       riskCell.append(riskPill(requirement.risk));
       if(requirement.risk?.unknown)riskCell.append(node('div','cell-note',requirement.risk.unknown+' 张工单风险未知'));
       row.append(riskCell);
       return row;
     });
-    reqCard.append(buildTable('核心需求进展与风险', ['核心需求', '负责人', '基础流程', '全部内容', '风险'], reqRows, '当前版本没有可识别的核心需求。'));
+    reqCard.append(buildTable('核心需求概况', ['核心需求', '负责人', '基础流程', '基础预计完成时间', '全部内容', '全部预计完成时间', '风险'], reqRows, '当前版本没有可识别的核心需求。'));
 
     const signalCard = node('div', 'card');
     signalCard.append(node('div', 'section-title', '当前管理信号'));
@@ -1579,9 +1592,8 @@ async function renderRequirements(current, view) {
   breadcrumbs.append(link('行动中心', '#/action'), node('span', null, '/'), link(version.displayName, versionHash(version.id)), node('span', null, '/'), node('b', null, requirement?.title || '核心需求'));
   const wrap = node('div');
   const requirementHeader = node('div', 'requirement-header');
-  const requirementToolbar = node('div', 'requirement-toolbar');
   const requirementPicker = node('label', 'requirement-picker');
-  requirementPicker.append(node('span', null, '核心需求'));
+  requirementPicker.append(node('span', 'sr-only', '切换核心需求'));
   const requirementSelect = node('select', 'select');
   for (const candidate of management.requirements) {
     const option = node('option', null, candidate.title || '未命名需求');
@@ -1592,8 +1604,7 @@ async function renderRequirements(current, view) {
   requirementSelect.disabled = management.requirements.length === 0;
   requirementSelect.addEventListener('change', event => navigate(requirementsHash(version.id, event.target.value)));
   requirementPicker.append(requirementSelect);
-  requirementToolbar.append(requirementPicker);
-  requirementHeader.append(breadcrumbs, requirementToolbar);
+  requirementHeader.append(breadcrumbs, requirementPicker);
   wrap.append(requirementHeader);
 
   if (current.requirementId && !requirement) {

@@ -52,16 +52,16 @@ function management(index) {
   const requirement = {
     id: 'requirement-root', title: '测试核心需求', risk:{level:'high',high:1,watch:0,unknown:0},
     stages: {
-      foundation: { calculable: true, complete: false, completedCount: 0, totalCount: 2, incompleteFunctions: ['UI界面', '客户端'], missingFunctions: ['客户端'], blockedTaskCount: 2 },
-      detail: { calculable: true, complete: false, completedCount: 0, totalCount: 3, incompleteFunctions: ['UI界面', '客户端', 'UI图标'], missingFunctions: ['UI图标'], blockedTaskCount: 3 },
+      foundation: { plannedCompletion: { latestDate: '2026-12-01', unknownCount: 1 }, calculable: true, complete: false, completedCount: 0, totalCount: 2, incompleteFunctions: ['UI界面', '客户端'], missingFunctions: ['客户端'], blockedTaskCount: 2 },
+      detail: { plannedCompletion: { latestDate: '2026-12-05', unknownCount: 0 }, calculable: true, complete: false, completedCount: 0, totalCount: 3, incompleteFunctions: ['UI界面', '客户端', 'UI图标'], missingFunctions: ['UI图标'], blockedTaskCount: 3 },
       test: { calculable: false, complete: false, completedCount: 0, totalCount: 3, blockedTaskCount: 3, missingFunctions: [] }
     }
   };
   const secondRequirement = {
     id: 'requirement-root-2', title: '第二个核心需求', risk:{level:'watch',high:0,watch:1,unknown:0},
     stages: {
-      foundation: { calculable: true, complete: true, completedCount: 1, totalCount: 1, incompleteFunctions: [], missingFunctions: [], blockedTaskCount: 0 },
-      detail: { calculable: true, complete: true, completedCount: 1, totalCount: 1, incompleteFunctions: [], missingFunctions: [], blockedTaskCount: 0 },
+      foundation: { plannedCompletion: { latestDate: null, unknownCount: 6 }, calculable: true, complete: true, completedCount: 1, totalCount: 1, incompleteFunctions: [], missingFunctions: [], blockedTaskCount: 0 },
+      detail: { plannedCompletion: { latestDate: null, unknownCount: 10 }, calculable: true, complete: true, completedCount: 1, totalCount: 1, incompleteFunctions: [], missingFunctions: [], blockedTaskCount: 0 },
       test: { calculable: true, complete: true, completedCount: 1, totalCount: 1, incompleteFunctions: [], missingFunctions: [], blockedTaskCount: 0 }
     }
   };
@@ -131,6 +131,7 @@ const calendarFixture = {
             build('future-start', { timing: { development: { unknown: false, rounds: [{ start: '2026-12-15', end: null }] } } }),
             build('future-today', { timing: { development: { unknown: false, workingDays: 0, rounds: [{ start: '2026-11-27T17:00:00+08:00', end: null }] } } }),
             build('pending', { semantic: 'not_started', rawStatus: '未开始', timing: { development: { unknown: true, rounds: [] } } }),
+            build('end-only', { semantic: 'delivered', timing: { development: { unknown: true, rounds: [{ start: null, end: '2026-11-26' }] } } }),
             build('unknown-time', { timing: { development: { unknown: true, rounds: [{ start: '2026-11-19', end: null }] } } }),
             build('reopened', { timing: { development: { unknown: false, workingDays: 4.5, rounds: [{ start: '2026-11-19', end: '2026-11-20' }, { start: '2026-11-26', end: null }] } } }),
             build('testing', { typeName: '测试任务', semantic: 'testing', timing: { test: { unknown: false, workingDays: 1, rounds: [{ start: '2026-11-25', end: null }] } } })
@@ -244,12 +245,18 @@ const calendarFixture = {
     assert.equal(await page.locator('.version-rail-item.active').innerText(), '浏览器测试版本 1\n1 个核心需求');
     assert.match(await page.locator('.version-detail-pane').innerText(), /风险需求\s*2/);
     assert.deepEqual(await page.locator('.version-kpis .metric-value').allTextContents(), ['1', '0', '2']);
-    const stageAlignments = await page.locator('.version-requirements :is(th, td):nth-child(3), .version-requirements :is(th, td):nth-child(4)').evaluateAll(elements => elements.map(element => getComputedStyle(element).textAlign));
+    const stageAlignments = await page.locator('.version-requirements :is(th, td):nth-child(3), .version-requirements :is(th, td):nth-child(5)').evaluateAll(elements => elements.map(element => getComputedStyle(element).textAlign));
     assert.deepEqual(stageAlignments, ['left', 'left', 'left', 'left', 'left', 'left']);
     assert.match(await page.locator('.version-requirements').innerText(), /0 \/ 2 · 未完成/);
     assert.match(await page.locator('.version-requirements').innerText(), /未完成职能：UI界面、客户端/);
     assert.doesNotMatch(await page.locator('#view').innerText(), /受阻工单|测试阶段：|需求 ID root/);
     assert.match(await page.locator('.version-requirements').innerText(), /Viking-107541/);
+    assert.equal(await page.locator('.version-requirements .section-title').innerText(), '核心需求概况');
+    assert.doesNotMatch(await page.locator('.version-requirements').innerText(), /只展示核心需求；阶段未知/);
+    assert.deepEqual(await page.locator('.version-requirements thead th').allTextContents(), ['核心需求', '负责人', '基础流程', '基础预计完成时间', '全部内容', '全部预计完成时间', '风险']);
+    assert.deepEqual(await page.locator('.version-requirements .stage-planned-completion').allTextContents(), ['2026-12-01（1个未知）', '2026-12-05', '（6个未知）', '（10个未知）']);
+    assert.equal(await page.locator('.version-requirements .table-wrap').evaluate(element => element.scrollWidth > element.clientWidth), false, '1440px overview shows all seven columns');
+    assert.equal(await page.locator('#requirement-switcher').isVisible(), false);
     assert.equal(await page.locator('.version-tasks').evaluate(element => element.open), false);
     const position = await page.locator('.version-detail-layout').evaluate(element => {
       const bounds = selector => element.querySelector(selector).getBoundingClientRect();
@@ -261,7 +268,17 @@ const calendarFixture = {
     await page.locator('.requirement-overview').waitFor();
     assert.match(page.url(), /#\/requirements\?version=11111111-1111-1111-1111-111111111111&requirement=requirement-root/);
     assert.match(await page.locator('.requirement-title').innerText(), /测试核心需求/);
-    assert.equal(await page.locator('.requirement-picker select').count(), 1);
+    assert.equal(await page.locator('.top .requirement-picker select').count(), 1);
+    for (const width of [375, 768, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      const position = await page.evaluate(() => {
+        const version = document.querySelector('#version-select').getBoundingClientRect();
+        const requirement = document.querySelector('.requirement-picker select').getBoundingClientRect();
+        return { below: requirement.top >= version.bottom, aligned: Math.abs(requirement.left - version.left) < 1 && Math.abs(requirement.width - version.width) < 1, overflow: document.documentElement.scrollWidth > innerWidth };
+      });
+      assert.deepEqual(position, { below: true, aligned: true, overflow: false }, width + 'px requirement picker stays below version picker');
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await page.locator('.requirement-picker select').selectOption('requirement-root-2');
     await page.locator('.requirement-title').waitFor();
     assert.match(page.url(), /requirement=requirement-root-2/);
@@ -500,6 +517,9 @@ const calendarFixture = {
 
     await page.goto(origin + '/?scenario=actual-timeline#/requirements?version=' + versionIds[0] + '&requirement=requirement-root');
     await page.locator('.requirement-timeline-row').first().waitFor();
+    const endOnly = page.locator('.requirement-timeline-row').filter({ has: page.locator('b', { hasText: /^end-only$/ }) });
+    assert.equal(await endOnly.locator('.gantt-actual-label').innerText(), '实：未知 - 11.26');
+    assert.equal(await endOnly.locator('.requirement-actual-bar').count(), 0, 'missing start never produces a fabricated bar');
     assert.equal(await page.locator('.requirement-day').count(), 10, 'Actual time extends the shared calendar, future actual starts do not');
     assert.equal(await page.locator('.requirement-actual-bar').count(), 4);
     assert.equal(await page.locator('.requirement-actual-bar i').count(), 1);

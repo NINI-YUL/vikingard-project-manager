@@ -238,12 +238,14 @@ td.empty-cell { padding: 28px 14px; color: var(--ink-3); text-align: center; }
 .version-tasks table { min-width: 900px; }
 .task-number { white-space: nowrap; font-size: 11px; }
 .version-requirements .table-wrap { border: 0; border-radius: 5px; }
-.version-requirements table { min-width: 440px; table-layout: fixed; }
-.version-requirements th:first-child { width: 28%; border-radius: 5px 0 0 5px; }
-.version-requirements th:nth-child(2) { width: 14%; }
-.version-requirements th:nth-child(3), .version-requirements th:nth-child(4) { width: 19%; }
-.version-requirements th:last-child { width: 20%; border-radius: 0 5px 5px 0; }
-.version-requirements :is(th, td):nth-child(3), .version-requirements :is(th, td):nth-child(4) { text-align: left; }
+.version-requirements table { min-width: 580px; table-layout: fixed; }
+.version-requirements th:first-child { width: 20%; border-radius: 5px 0 0 5px; }
+.version-requirements th:nth-child(2) { width: 9%; }
+.version-requirements th:nth-child(3), .version-requirements th:nth-child(5) { width: 14%; }
+.version-requirements th:nth-child(4), .version-requirements th:nth-child(6) { width: 17%; }
+.version-requirements th:last-child { width: 9%; border-radius: 0 5px 5px 0; }
+.version-requirements :is(th, td):nth-child(3), .version-requirements :is(th, td):nth-child(5) { text-align: left; }
+.version-requirements .pill { padding-inline: 4px; white-space: nowrap; }
 .version-requirements td:first-child { font-weight: 500; color: #344054; }
 .version-requirements .version-name { color: inherit; font-weight: inherit; }
 .version-requirements .version-name:hover { color: var(--primary); }
@@ -271,6 +273,10 @@ td.empty-cell { padding: 28px 14px; color: var(--ink-3); text-align: center; }
 .requirement-toolbar { display: flex; justify-content: flex-end; }
 .requirement-picker { display: flex; align-items: center; gap: 8px; color: #737e91; font-size: 11px; }
 .requirement-picker .select { min-width: 220px; }
+.version-switchers { min-width: 0; max-width: 100%; }
+.requirement-page .version-switchers { display: flex; flex-direction: column; gap: 8px; width: 240px; }
+.requirement-page .version-switchers .select-label, .requirement-page .version-switchers .requirement-picker { width: 100%; }
+.requirement-page .version-switchers .select { width: 100%; min-width: 0; }
 .requirement-overview { display: grid; grid-template-columns: minmax(360px, 1.45fr) minmax(420px, 1fr); gap: 26px; align-items: center; padding: 24px 28px; }
 .requirement-title { margin: 3px 0 5px; color: var(--ink); font-size: 24px; line-height: 1.25; }
 .requirement-meta { color: var(--ink-3); font-size: 12px; }

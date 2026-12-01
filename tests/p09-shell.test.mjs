@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createApplication } from '../app/server.mjs';
-import { parseHash, summarizeManagement, actionHash, selectedFunctions, scopeActionContexts, syncTargetVersions, formatTaskNumber, requirementCalendar, sortTimelineItems, actualTimeInput, actualTimelineSpan, timelineActualText } from '../app/public/shell.js';
+import { parseHash, summarizeManagement, actionHash, selectedFunctions, scopeActionContexts, syncTargetVersions, formatTaskNumber, requirementCalendar, sortTimelineItems, actualTimeInput, actualTimelineSpan, timelineActualText, stagePlannedCompletionText } from '../app/public/shell.js';
 
 import { timing } from '../app/management-engine.mjs';
 
@@ -157,7 +157,7 @@ test('formal shell reads real versions, management facts, tasks and history', as
   assert.match(script, /登录已过期/);
   assert.match(script, /读取失败/);
   assert.match(script, /不把缺失数据填成正常/);
-  for (const label of ['活跃版本列表与版本详情', '核心需求进展与风险', '当前管理信号', '最近变化', '按核心需求内最高已知风险汇总；未知 ', '核心交付时间线与其他直属工作单', '工单时间线', '其他直属工作单']) {
+  for (const label of ['活跃版本列表与版本详情', '核心需求概况', '当前管理信号', '最近变化', '按核心需求内最高已知风险汇总；未知 ', '核心交付时间线与其他直属工作单', '工单时间线', '其他直属工作单']) {
     assert.match(script, new RegExp(label));
   }
   const styles = await read('app/public/shell.css');
@@ -297,4 +297,25 @@ test('actual timeline rejects future start minutes today and keeps legacy date-o
   assert.equal(actualTimelineSpan(legacy, '2026-11-27', new Date('2026-11-27T00:01:00+08:00')).state, 'doing');
   const reopened = make([{ start: '2026-11-26T10:00:00+08:00', end: '2026-11-26T18:00:00+08:00' }, { start: at, end: null }]);
   assert.equal(actualTimelineSpan(reopened, '2026-11-27', new Date('2026-11-27T14:00:00+08:00')).state, 'unknown');
+});
+
+test('stage planned completion labels preserve unknown task counts without inventing dates', () => {
+  const label = (latestDate, unknownCount) => stagePlannedCompletionText({ plannedCompletion: { latestDate, unknownCount } });
+  assert.equal(label('2026-12-01', 0), '2026-12-01');
+  assert.equal(label('2026-12-01', 1), '2026-12-01（1个未知）');
+  assert.equal(label(null, 6), '（6个未知）');
+  assert.equal(label(null, 10), '（10个未知）');
+  assert.equal(label(null, 0), '/');
+  assert.equal(stagePlannedCompletionText(null), '/');
+});
+
+test('actual timeline displays an observed completion without guessing a missing start or duration', () => {
+  for (const typeName of ['子需求', '测试任务']) {
+    const stage = typeName === '测试任务' ? 'test' : 'development';
+    const actual = actualTimelineSpan({ typeName, semantic: 'delivered', timing: { [stage]: { unknown: true, rounds: [{ start: null, end: '2026-11-26T10:00:00+08:00' }] } } }, '2026-11-27');
+    assert.equal(actual.state, 'unknown');
+    assert.equal(actual.start, undefined);
+    assert.equal(actual.workingDays, undefined);
+    assert.equal(timelineActualText(actual), '实：未知 - 11.26');
+  }
 });
