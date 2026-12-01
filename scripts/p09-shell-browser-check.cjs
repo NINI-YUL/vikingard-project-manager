@@ -1176,6 +1176,10 @@ const calendarFixture = {
     await page.getByRole('link', { name: /^异常与审计/ }).click();
     await page.getByRole('region', { name: '最近系统审计', exact: true }).waitFor();
     assert.match(await page.locator('#view').innerText(), /隔离验证/);
+    const anomalyTable = page.getByRole('region', { name: '当前异常工单', exact: true });
+    assert.deepEqual(await anomalyTable.locator('thead th').allTextContents(), ['工单编号', '工单 / 版本', '问题与影响', '处理入口']);
+    assert.equal(await anomalyTable.locator('tbody tr').first().locator('td').first().innerText(), 'Viking-107541');
+    assert.match(await anomalyTable.locator('tbody tr').first().locator('td').first().getByRole('link').getAttribute('href'), /task=root/);
     await page.screenshot({ path: path.join(output, 'p09-audit.png'), fullPage: true });
     assert.deepEqual(errors, []);
     for (const message of consoleErrors) {

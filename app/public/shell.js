@@ -1933,10 +1933,12 @@ async function renderAnomalies(current, view) {
     const actions = node('td');
     actions.append(link('查看工单', taskHash(context.version.id, 0, item.sourceTaskId), 'row-link'));
     if (item.issues.some(issue => issue.includes('映射'))) actions.append(node('span', null, ' · '), link('核对状态语义', '#/config?section=status', 'row-link'));
-    row.append(title, node('td', 'wrap', item.issues.join('；')), actions);
+    const number = node('td', 'task-number');
+    number.append(link(formatTaskNumber(item.key, context.version.uniqueIdPrefix), taskHash(context.version.id, 0, item.sourceTaskId), 'row-link'));
+    row.append(number, title, node('td', 'wrap', item.issues.join('；')), actions);
     return row;
   }));
-  issueCard.append(buildTable('当前异常工单', ['工单 / 版本', '问题与影响', '处理入口'], issueRows, failed ? '当前读取不完整，不能判断为无异常。' : '当前计算事实没有问题标记。'));
+  issueCard.append(buildTable('当前异常工单', ['工单编号', '工单 / 版本', '问题与影响', '处理入口'], issueRows, failed ? '当前读取不完整，不能判断为无异常。' : '当前计算事实没有问题标记。'));
   const audit = node('section', 'card');
   audit.append(node('h2', 'section-title', '审计记录'));
   if (['admin', 'owner'].includes(state.actor.role)) {
