@@ -274,8 +274,8 @@ td.empty-cell { padding: 28px 14px; color: var(--ink-3); text-align: center; }
 .requirement-picker { display: flex; align-items: center; gap: 8px; color: #737e91; font-size: 11px; }
 .requirement-picker .select { min-width: 220px; }
 .version-switchers { min-width: 0; max-width: 100%; }
-.requirement-page .version-switchers { display: flex; flex-direction: column; gap: 8px; width: 240px; }
-.requirement-page .version-switchers .select-label, .requirement-page .version-switchers .requirement-picker { width: 100%; }
+.requirement-page .version-switchers { display: flex; flex-direction: row; align-items: center; gap: 8px; width: min(460px, 100%); }
+.requirement-page .version-switchers .select-label, .requirement-page .version-switchers .requirement-picker { width: auto; min-width: 0; flex: 1 1 0; }
 .requirement-page .version-switchers .select { width: 100%; min-width: 0; }
 .requirement-overview { display: grid; grid-template-columns: minmax(360px, 1.45fr) minmax(420px, 1fr); gap: 26px; align-items: center; padding: 24px 28px; }
 .requirement-title { margin: 3px 0 5px; color: var(--ink); font-size: 24px; line-height: 1.25; }

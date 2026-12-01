@@ -284,9 +284,9 @@ const calendarFixture = {
       const position = await page.evaluate(() => {
         const version = document.querySelector('#version-select').getBoundingClientRect();
         const requirement = document.querySelector('.requirement-picker select').getBoundingClientRect();
-        return { below: requirement.top >= version.bottom, aligned: Math.abs(requirement.left - version.left) < 1 && Math.abs(requirement.width - version.width) < 1, overflow: document.documentElement.scrollWidth > innerWidth };
+        return { sideBySide: requirement.left >= version.right, aligned: Math.abs(requirement.top - version.top) < 1, overflow: document.documentElement.scrollWidth > innerWidth };
       });
-      assert.deepEqual(position, { below: true, aligned: true, overflow: false }, width + 'px requirement picker stays below version picker');
+      assert.deepEqual(position, { sideBySide: true, aligned: true, overflow: false }, width + 'px requirement picker stays beside version picker');
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.locator('.requirement-picker select').selectOption('requirement-root-2');
