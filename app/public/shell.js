@@ -31,6 +31,7 @@ const state = {
   actionTab: 'delivery',
   versionRailCollapsed: false,
   personRailCollapsed: false,
+  personnel: new Map(),
   versionTaskContext: null,
   taskDrawer: null,
   routeRevision: 0
@@ -310,6 +311,7 @@ function api(path, { method = 'GET', body, headers = {} } = {}) {
       if (state.actor) showLogin('登录已过期，请重新使用钉钉登录后继续。');
       throw new ApiError(401, '401：登录已过期，请重新登录。');
     }
+    if (response.ok && method !== 'GET') state.personnel = new Map();
     if (!response.ok) throw new ApiError(response.status, response.status + '：' + (data.error ?? '请求失败'));
     if (method === 'POST' && ['/api/management/save', '/api/management/verify'].includes(path)) state.management.clear();
     return data;
@@ -658,8 +660,9 @@ async function route() {
   syncVersionSelect(current);
   syncFunctionFilter(current);
   const view = $('view');
-  const content = node('div');
-  view.replaceChildren(loading());
+  const cachedPeople = current.name === 'people' && state.personnel.has('directory:' + (current.versionId || ''));
+  const content = cachedPeople ? view : node('div');
+  if (!cachedPeople) view.replaceChildren(loading());
   try {
     await renderRoute(current, content, revision);
   } catch (error) {
@@ -667,7 +670,7 @@ async function route() {
     content.replaceChildren(errorCard(error.message ?? '页面读取失败', () => route()));
   }
   if (!state.actor || revision !== state.routeRevision) return;
-  view.replaceChildren(...content.childNodes);
+  if (content !== view) view.replaceChildren(...content.childNodes);
   const requirementPicker = view.querySelector('.requirement-picker');
   if (requirementPicker) {
     $('requirement-switcher').append(requirementPicker);
@@ -1888,6 +1891,9 @@ function renderPeople(current, view) {
   layout.append(main, recent); pane.append(hero, kpis, layout); workspace.append(rail, pane); view.replaceChildren(workspace); fillMetrics('loading'); updateRail();
   const live = () => state.actor && state.routeRevision === revision;
   const suffix = current.versionId ? '?version=' + encodeURIComponent(current.versionId) : '';
+  const cache = state.personnel, directoryKey = 'directory:' + (current.versionId || '');
+  const directoryError = node('div'), detailError = node('div'); pane.prepend(directoryError, detailError);
+  const reportRefreshError = (container, message, retry) => container.replaceChildren(errorCard(message + '，当前显示上次成功读取的数据。', retry));
   const historyLink = person => button('查看完整历史', event => openHistory(person, event.currentTarget), 'row-link person-history-link');
   let activePerson;
   const renderHero = data => {
@@ -1953,11 +1959,8 @@ function renderPeople(current, view) {
     };
     dialog.showModal(); void load(offset);
   };
-  const loadDetail = async person => {
-    activePerson = person; renderHero(person); fillMetrics('loading');
-    try {
-      const data = await api('/api/personnel/' + encodeURIComponent(person.id) + suffix);
-      if (!live()) return;
+  let historyOpened = false;
+  const renderDetail = (person, data) => {
       renderHero(data); fillMetrics(data.metrics);
       main.replaceChildren(node('h2', 'section-title', '当前承担的核心专业子单'));
       main.append(node('p', 'note', '来自 ' + (Number.isInteger(data.requirementCount) ? data.requirementCount : '未知数量的') + ' 个核心需求 · 计划时间颜色仅表示到期关系'));
@@ -1981,30 +1984,44 @@ function renderPeople(current, view) {
       if (data.changesError) recent.append(errorCard(data.changesError, () => loadDetail(person)));
       else renderChanges(recent, (data.changes || []).slice(0, 5));
       recent.append(historyLink(person));
-      if (current.tab === 'history') {
+      if (current.tab === 'history' && !historyOpened) {
+        historyOpened = true;
         history.replaceState(null, '', peopleHash(person.id, current.versionId));
         openHistory(person, recent.querySelector('.person-history-link'), current.offset);
       }
+  };
+  const loadDetail = async person => {
+    activePerson = person;
+    const key = 'detail:' + (current.versionId || '') + ':' + person.id;
+    const requestCache = state.personnel, saved = requestCache.get(key);
+    if (saved) renderDetail(person, saved);
+    else { renderHero(person); fillMetrics('loading'); }
+    try {
+      const data = await api('/api/personnel/' + encodeURIComponent(person.id) + suffix);
+      if (!live() || requestCache !== state.personnel || activePerson?.id !== person.id) return;
+      requestCache.set(key, data);
+      detailError.replaceChildren();
+      if (!saved || JSON.stringify(saved) !== JSON.stringify(data)) renderDetail(person, data);
     } catch (error) {
-      if (!live()) return;
+      if (!live() || requestCache !== state.personnel || activePerson?.id !== person.id) return;
+      if (saved && error.status !== 403) { reportRefreshError(detailError, '人员详情更新失败：' + error.message, () => loadDetail(person)); return; }
+      requestCache.delete(key);
       fillMetrics(null);
       main.replaceChildren(node('h2', 'section-title', '当前承担的核心专业子单'), errorCard('人员详情读取失败：' + error.message, () => loadDetail(person)));
       recent.replaceChildren(node('h2', 'section-title', '最近变化'), node('p', 'note', '人员详情未取得，变化记录未知'));
     }
   };
-  const loadDirectory = async () => {
-    railList.replaceChildren(loading('正在加载人员…'));
-    try {
-      const data = await api('/api/personnel' + suffix);
-      if (!live()) return;
+  const renderDirectory = (data, refreshDetail = true) => {
       railList.replaceChildren();
       const people = data.people || [];
       railTitle.replaceChildren(node('span', null, '人员列表'), node('span', 'pill blue', people.length));
       if (!people.length) {
+        activePerson = null; detailError.replaceChildren();
         railList.append(node('p', 'note', '暂无人员')); hero.replaceChildren(node('h1', 'person-title', '人员详情')); fillMetrics(null);
         main.replaceChildren(node('h2', 'section-title', '当前承担的核心专业子单'), node('p', 'note', '暂无人员')); recent.replaceChildren(node('h2', 'section-title', '最近变化'), node('p', 'note', '暂无相关变化记录')); return;
       }
-      const selected = people.find(p => p.id === current.personId) || people[0];
+      const selected = people.find(p => p.id === (current.personId || cache.get('selected:' + directoryKey))) || people[0];
+      if (cache === state.personnel) cache.set('selected:' + directoryKey, selected.id);
       const groupNames = [...new Set(people.map(p => p.position || '岗位待配置'))];
       groupNames.sort((a, b) => a === '岗位待配置' ? 1 : b === '岗位待配置' ? -1 : a.localeCompare(b, 'zh-CN'));
       for (const name of groupNames) {
@@ -2019,8 +2036,25 @@ function renderPeople(current, view) {
         railList.append(group);
       }
       if (current.personId !== selected.id) history.replaceState(null, '', peopleHash(selected.id, current.versionId, current.tab));
-      await loadDetail(selected);
-    } catch (error) { if (live()) { railList.replaceChildren(errorCard('人员列表读取失败：' + error.message, loadDirectory)); fillMetrics(null); main.replaceChildren(node('h2', 'section-title', '当前承担的核心专业子单'), node('p', 'note', '人员列表未取得')); recent.replaceChildren(node('h2', 'section-title', '最近变化'), node('p', 'note', '变化记录未知')); } }
+      if (refreshDetail || activePerson?.id !== selected.id) void loadDetail(selected);
+  };
+  const loadDirectory = async () => {
+    const requestCache = state.personnel, saved = requestCache.get(directoryKey);
+    if (saved) renderDirectory(saved);
+    else railList.replaceChildren(loading('正在加载人员…'));
+    try {
+      const data = await api('/api/personnel' + suffix);
+      if (!live() || requestCache !== state.personnel) return;
+      requestCache.set(directoryKey, data);
+      if (!data.people?.length) {
+        for (const key of cache.keys()) if (key.startsWith('detail:' + (current.versionId || '') + ':')) cache.delete(key);
+      }
+      directoryError.replaceChildren();
+      if (!saved || JSON.stringify(saved) !== JSON.stringify(data)) renderDirectory(data, !saved);
+    } catch (error) { if (live() && requestCache === state.personnel) {
+      if (saved && error.status !== 403) { reportRefreshError(directoryError, '人员列表更新失败：' + error.message, loadDirectory); return; }
+      requestCache.delete(directoryKey); activePerson = null; hero.replaceChildren();
+      railList.replaceChildren(errorCard('人员列表读取失败：' + error.message, loadDirectory)); fillMetrics(null); main.replaceChildren(node('h2', 'section-title', '当前承担的核心专业子单'), node('p', 'note', '人员列表未取得')); recent.replaceChildren(node('h2', 'section-title', '最近变化'), node('p', 'note', '变化记录未知')); } }
   };
   void loadDirectory();
 }
@@ -2730,6 +2764,7 @@ function showLogin(message) {
   state.taskDrawer = null;
   state.versionTaskContext = null;
   state.actor = null;
+  state.personnel = new Map();
   $('boot').hidden = true;
   $('app').hidden = true;
   $('login-view').hidden = false;
