@@ -8,9 +8,9 @@ const output=process.env.VIKINGPM_PERSONNEL_OUTPUT||fs.mkdtempSync(path.join(os.
 fs.mkdirSync(output,{recursive:true});
 const personId='11111111-1111-1111-1111-111111111111',otherId='22222222-2222-2222-2222-222222222222',versionId='33333333-3333-3333-3333-333333333333',secondVersion='44444444-4444-4444-4444-444444444444';
 const versions=[{id:versionId,displayName:'验证版本',uniqueIdPrefix:'Viking'},{id:secondVersion,displayName:'另一版本',uniqueIdPrefix:'Viking'}];
-const people=[{id:personId,name:'林舟',functions:['客户端','服务端'],mappingStatus:'confirmed',metrics:{inHand:3,concurrency:3,overdue:1,dueSoon:2}},{id:otherId,name:'另一位执行者',functions:['服务端'],mappingStatus:'confirmed',metrics:{inHand:1,concurrency:0,overdue:0,dueSoon:1}}];
+const people=[{id:personId,name:'林舟',position:'测试',mappingStatus:'confirmed',metrics:{inHand:3,concurrency:3,overdue:1,dueSoon:2}},{id:otherId,name:'另一位执行者',position:null,mappingStatus:'confirmed',metrics:{inHand:1,concurrency:0,overdue:0,dueSoon:1}}];
 const task=(id,extra={})=>({id,sourceTaskId:id,parentSourceTaskId:'root',kind:'professional',typeName:'子需求',key:'107055',title:'真实核心任务'+id,versionId,versionName:'v1.0.1_迭代测试（调试用保留版本）_长名称abcdefghijklmnopqrstuvwxyz',uniqueIdPrefix:'Viking',requirementId:'root-db',requirementTitle:'真实需求',executorSourceId:'source-person',rawStatus:'开发中',semantic:'developing',sourcePresence:'current',functionName:'客户端',plannedStartAt:'2026-11-20',plannedDueAt:'2026-12-03',due:{overdue:false,dueSoon:true},issues:[],timing:{development:{},test:{}},risk:{feedback:{progressPercent:70}},...extra});
-const tasks=[task('overdue',{due:{overdue:true,dueSoon:false}}),task('soon'),task('pending',{risk:{feedback:null}})];
+const tasks=[task('overdue',{due:{overdue:true,dueSoon:false}}),task('soon',{functionName:'服务端'}),task('pending',{risk:{feedback:null}})];
 const root={id:'root-db',sourceTaskId:'root',key:'107000',title:'真实需求',kind:'requirement'};
 const changes=Array.from({length:5},(_,i)=>({id:'change'+i,at:'2026-12-01T02:0'+i+':00Z',text:'本人相关变化'+i,kind:i?'feedback':'observation'}));
 let browser,server;
@@ -56,7 +56,9 @@ let browser,server;
  assert.equal(await page.locator('.person-recent').getByText('当前管理信号').count(),0);
  const dateColors=await page.locator('.person-tasks tbody td:nth-child(4)').evaluateAll(cells=>cells.map(e=>getComputedStyle(e).color));
  assert.deepEqual(dateColors,['rgb(169, 62, 88)','rgb(36, 116, 84)','rgb(36, 116, 84)']);
- assert.equal(await page.locator('.person-switch.active').count(),2,'multi-function identity shares selection');
+ assert.equal(await page.locator('.person-switch.active').count(),1,'one explicit position per person');
+ assert.deepEqual(await page.locator('.person-group-title').allTextContents(),['测试','岗位待配置']);
+ assert.match(await page.locator('.person-sub').innerText(),/^测试/);
  // Compare loaded V2 CSS, including its cascade; do not infer values from screenshots.
  const reference=await browser.newPage({viewport:{width:1440,height:1000}});
  const prototypeRoot=path.resolve(__dirname,'../docs/prototypes/total-prototype-v2');

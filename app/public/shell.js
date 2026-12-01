@@ -1897,7 +1897,7 @@ function renderPeople(current, view) {
     title.append(node('div', 'note', '人员'), node('h1', 'person-title', data.name || '姓名待确认'));
     const mapping = { confirmed: '人员映射已确认', pending: '人员映射待确认', disabled: '人员映射已停用' }[data.mappingStatus] || '人员映射状态未知';
     const delivery = { none: '尚无消息投递记录', sent: '最近消息已发送', failed: '最近消息投递失败', unknown: '消息投递结果未知', unavailable: '钉钉消息不可投递或身份待核对' }[data.deliveryStatus] || '消息投递状态未知';
-    title.append(node('p', 'person-sub', (data.functions?.join('、') || '职能待确认') + ' · ' + mapping + ' · ' + delivery));
+    title.append(node('p', 'person-sub', (data.position || '岗位待配置') + ' · ' + mapping + ' · ' + delivery));
     heading.append(title);
     hero.replaceChildren(crumbs, heading);
   };
@@ -2004,11 +2004,11 @@ function renderPeople(current, view) {
         main.replaceChildren(node('h2', 'section-title', '当前承担的核心专业子单'), node('p', 'note', '暂无人员')); recent.replaceChildren(node('h2', 'section-title', '最近变化'), node('p', 'note', '暂无相关变化记录')); return;
       }
       const selected = people.find(p => p.id === current.personId) || people[0];
-      const groupNames = [...new Set(people.flatMap(p => p.functions?.length ? p.functions : ['职能待确认']))];
-      groupNames.sort((a, b) => FUNCTION_NAMES.indexOf(a) - FUNCTION_NAMES.indexOf(b));
+      const groupNames = [...new Set(people.map(p => p.position || '岗位待配置'))];
+      groupNames.sort((a, b) => a === '岗位待配置' ? 1 : b === '岗位待配置' ? -1 : a.localeCompare(b, 'zh-CN'));
       for (const name of groupNames) {
         const group = node('div', 'person-function-group'); group.append(node('div', 'person-group-title', name));
-        for (const person of people.filter(p => (p.functions?.length ? p.functions : ['职能待确认']).includes(name))) {
+        for (const person of people.filter(p => (p.position || '岗位待配置') === name)) {
           const trigger = button('', () => navigate(peopleHash(person.id, current.versionId)), 'person-switch' + (person.id === selected?.id ? ' active' : ''));
           trigger.dataset.personId = person.id;
           trigger.append(node('b', null, person.name || '姓名待确认'), node('span', null, Number.isInteger(person.metrics?.overdue) ? person.metrics.overdue ? person.metrics.overdue + ' 张逾期' : '无逾期' : '逾期数量未知'));
@@ -2633,11 +2633,13 @@ async function renderConfig(view, current) {
     const form = node('form', 'config-person-editor');
     const body = node('div', 'person-dialog-body');
     const field = (title, input) => { input.setAttribute('aria-label', title); const label = node('label', 'field'); label.append(node('span', null, title), input); body.append(label); };
-    let role, active, mapping, name, identity, confirmed;
+    let role, active, mapping, name, identity, confirmed, position;
     if (!person) {
       name = node('input', 'input'); name.required = true; name.maxLength = 100; field('显示姓名', name);
       identity = node('input', 'input'); identity.required = true; identity.maxLength = 200; identity.autocomplete = 'off'; field('已核实的钉钉 Union ID', identity);
       confirmed = node('input'); confirmed.type = 'checkbox'; confirmed.required = true; field('已核对当前企业及该人员的可信身份', confirmed);
+    } else if (kind === 'position') {
+      position = node('input', 'input'); position.maxLength = 50; position.value = person.position || ''; field('岗位归属', position);
     } else if (kind === 'role') {
       role = node('select', 'select');
       for (const [value, title] of Object.entries(ROLE_NAMES)) { const option = node('option', null, title); option.value = value; role.append(option); }
@@ -2647,7 +2649,7 @@ async function renderConfig(view, current) {
       mapping = node('input'); mapping.type = 'checkbox'; mapping.checked = person.mappingEnabled; field('启用身份映射', mapping);
     }
     const reason = node('textarea', 'input'); reason.required = true; reason.maxLength = 500; field('变更依据与原因', reason);
-    body.append(node('p', 'note person-dialog-note', person ? '保存权限或身份变更会撤销该人员旧会话。最后一名有效所有者不能降级或停用。' : '登记后无后台权限，须由所有者明确授权。不按姓名自动匹配身份。'));
+    body.append(node('p', 'note person-dialog-note', kind === 'position' ? '岗位由人员配置明确维护；留空显示岗位待配置，不从工单推断，不改变系统权限。' : person ? '保存权限或身份变更会撤销该人员旧会话。最后一名有效所有者不能降级或停用。' : '登记后无后台权限，须由所有者明确授权。不按姓名自动匹配身份。'));
     const error = node('p', 'error-box'); error.hidden = true; error.setAttribute('role', 'alert');
     body.append(error); form.append(body);
     const actions = node('div', 'section-actions person-dialog-actions'); const save = button('确认保存', () => {}, 'button primary'); save.type = 'submit';
@@ -2657,17 +2659,17 @@ async function renderConfig(view, current) {
       try {
         if (!person) await api('/api/identities', { method: 'POST', body: { displayName: name.value, unionId: identity.value, reason: reason.value, confirmed: confirmed.checked } });
         else {
-          const changes = kind === 'role' ? { role: role.value } : { active: active.checked, mappingEnabled: mapping.checked };
+          const changes = kind === 'position' ? { position: position.value.trim() || null } : kind === 'role' ? { role: role.value } : { active: active.checked, mappingEnabled: mapping.checked };
           if (Object.entries(changes).every(([key, value]) => value === person[key])) throw new Error('没有修改配置。');
-          await api('/api/' + (kind === 'role' ? 'access/' : 'identities/') + person.id, { method: 'PATCH', body: { ...changes, reason: reason.value } });
+          await api(kind === 'position' ? '/api/personnel/' + person.id + '/position' : '/api/' + (kind === 'role' ? 'access/' : 'identities/') + person.id, { method: 'PATCH', body: { ...changes, ...(kind === 'position' ? { position: position.value.trim() } : {}), reason: reason.value } });
         }
-        personEditor.close(); feedback.textContent = person ? '变更已保存，目标人员旧会话已撤销。' : '身份已登记，尚无后台权限。';
-        if (person?.id === state.actor.id) { location.reload(); return; }
+        personEditor.close(); feedback.textContent = kind === 'position' ? '岗位归属已保存。' : person ? '变更已保存，目标人员旧会话已撤销。' : '身份已登记，尚无后台权限。';
+        if (kind !== 'position' && person?.id === state.actor.id) { location.reload(); return; }
         await showPeople();
       } catch (failure) { error.hidden = false; error.textContent = failure.message + '；请求中断时请先刷新核对结果，不要重复提交。'; }
       finally { save.disabled = false; }
     });
-    personEditor.replaceChildren(node('h2', 'section-title person-dialog-head', person ? person.displayName + (kind === 'role' ? ' · 系统权限' : ' · 身份配置') : '登记已核实身份'), form);
+    personEditor.replaceChildren(node('h2', 'section-title person-dialog-head', person ? person.displayName + (kind === 'position' ? ' · 岗位归属' : kind === 'role' ? ' · 系统权限' : ' · 身份配置') : '登记已核实身份'), form);
     personEditor.showModal();
   }
   const registerPerson = button('登记已核实身份', () => openPersonEditor(null), 'button primary');
@@ -2683,10 +2685,10 @@ async function renderConfig(view, current) {
         const access = ROLE_NAMES[person.role] || '未知'; const accessClass = person.role === 'owner' || person.role === 'admin' ? person.role : 'neutral';
         const accessCell = node('td'); accessCell.append(node('span', 'person-access ' + accessClass, access));
         const valid = person.active && person.mappingEnabled && person.confirmed; const mapCell = node('td'); mapCell.append(node('span', 'person-map ' + (valid ? 'valid' : 'attention'), valid ? '身份有效' : '停用或未确认'));
-        actions.append(button('编辑权限', () => openPersonEditor(person, 'role'), 'button small'), button('编辑身份', () => openPersonEditor(person, 'identity'), 'button small'));
-        row.append(personCell, accessCell, mapCell, actions); return row;
+        actions.append(button('编辑岗位', () => openPersonEditor(person, 'position'), 'button small'), button('编辑权限', () => openPersonEditor(person, 'role'), 'button small'), button('编辑身份', () => openPersonEditor(person, 'identity'), 'button small'));
+        row.append(personCell, node('td', null, person.position || '岗位待配置'), accessCell, mapCell, actions); return row;
       });
-      const peopleTable = buildTable('人员与权限', ['人员', '系统权限', '身份状态', '操作'], rows, '暂无人员。'); peopleTable.classList.add('people-table-wrap'); peopleTable.querySelector('table')?.classList.add('people-table');
+      const peopleTable = buildTable('人员与权限', ['人员', '岗位归属', '系统权限', '身份状态', '操作'], rows, '暂无人员。'); peopleTable.classList.add('people-table-wrap'); peopleTable.querySelector('table')?.classList.add('people-table');
       peopleBody.replaceChildren(peopleTable, node('p', 'note people-access-note', '业务角色编辑和需求范围接收人预览尚未接入。系统权限不自动推定业务角色。'));
     } catch (error) { peopleBody.replaceChildren(errorCard(error.message, showPeople)); }
   }

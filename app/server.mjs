@@ -1,4 +1,4 @@
-import {readPersonnel} from './personnel.mjs';
+import {readPersonnel,setPersonnelPosition} from './personnel.mjs';
 import {reviewDeletion} from './manual-deletion.mjs';
 import {readActualTime,saveActualTime} from './actual-time.mjs';
 import {configureFeedback,approveFeedbackReview,refreshFeedbackBatch,feedbackOverview,createFeedbackReader} from './feedback.mjs';
@@ -169,6 +169,8 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
       if (req.method === 'POST' && path === '/auth/logout') {
         await logout(pool,jar.vpm_session); res.setHeader('Set-Cookie',cookie(config,'vpm_session','',0)); return json(res,200,{ok:true});
       }
+      const positionTarget=path.match(/^\/api\/personnel\/([0-9a-f-]{36})\/position$/i);
+      if(req.method==='PATCH'&&positionTarget)return json(res,200,await setPersonnelPosition(pool,actor,positionTarget[1],await body(req),config.dingtalk.corpId));
       if (req.method === 'GET' && path === '/api/access') { requireRole(actor,'owner'); return json(res,200,await listPeople(pool,actor.id)); }
       if (req.method === 'GET' && path === '/api/audit') {
         requireRole(actor,'admin');

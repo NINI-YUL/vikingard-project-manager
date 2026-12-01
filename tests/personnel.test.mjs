@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {personnelSummary,readPersonnel} from '../app/personnel.mjs';
+import {personnelSummary,readPersonnel,setPersonnelPosition} from '../app/personnel.mjs';
 import {readJson} from '../app/config.mjs';
 import {poolFor,migrate} from '../app/database.mjs';
 import {bootstrap,establishSession,authenticate} from '../app/security.mjs';
 import {enrollVersion,syncVersion} from '../app/version-source.mjs';
 import {createApplication} from '../app/server.mjs';
-const person={id:'person',display_name:'同名',active:true,identity_enabled:true,confirmed:true};
+const person={id:'person',display_name:'同名',position:'测试',active:true,identity_enabled:true,confirmed:true};
 const mapping={person_id:'person',source_project_id:'project',executor_source_id:'executor',enabled:true};
 const root={id:'root',kind:'requirement',sourceTaskId:'root',title:'需求'};
 const task=(id,extra={})=>({id,sourceTaskId:id,parentSourceTaskId:'root',kind:'professional',executorSourceId:'executor',sourcePresence:'current',semantic:'developing',functionName:'客户端',plannedStartAt:'2026-12-01',plannedDueAt:'2026-12-04',due:{overdue:false,dueSoon:true},...extra});
@@ -16,7 +16,7 @@ const context=items=>({version:{id:'version',source_project_id:'project',display
 test('personnel shares one in-hand set and excludes terminal, participants and other executors',()=>{
  const items=[task('a',{due:{overdue:true,dueSoon:true}}),task('b'),task('c'),task('done',{semantic:'delivered'}),task('cancel',{semantic:'non_delivery'}),task('other',{executorSourceId:'someone',participantSourceIds:['executor']}),task('aux',{kind:'auxiliary'})];
  const r=personnelSummary(person,[mapping],[context(items)]);
- assert.deepEqual(r.metrics,{inHand:3,concurrency:3,overdue:1,dueSoon:2});assert.equal(r.items.length,3);assert.equal(r.requirementCount,1);assert.deepEqual(r.functions,['客户端']);
+ assert.deepEqual(r.metrics,{inHand:3,concurrency:3,overdue:1,dueSoon:2});assert.equal(r.items.length,3);assert.equal(r.requirementCount,1);assert.equal(r.position,'测试');
  const fewer=personnelSummary(person,[mapping],[context(items.slice(1))]);assert.equal(fewer.metrics.concurrency,0,'terminal tasks cannot push two current tasks above threshold');
  assert.equal(personnelSummary({...person,id:'same-name-person'},[mapping],[context(items)]).items.length,0,'name does not attach tasks');
 });
@@ -34,7 +34,7 @@ test('personnel aggregates one configured identity across projects and calendar-
  const a=context([task('a'),task('b')]);
  const b=context([task('c',{functionName:'服务端',executorSourceId:'executor-b'})]);b.version={...b.version,id:'version-b',source_project_id:'project-b'};
  const r=personnelSummary(person,[mapping,{...mapping,source_project_id:'project-b',executor_source_id:'executor-b'}],[a,b]);
- assert.equal(r.metrics.inHand,3);assert.equal(r.metrics.concurrency,3);assert.equal(r.requirementCount,2);assert.deepEqual(r.functions,['客户端','服务端']);
+ assert.equal(r.metrics.inHand,3);assert.equal(r.metrics.concurrency,3);assert.equal(r.requirementCount,2);assert.equal(r.position,'测试','task functions never alter personnel position');
  const weekend=context([task('a',{plannedStartAt:'2026-12-05',plannedDueAt:'2026-12-05'}),task('b',{plannedStartAt:'2026-12-05',plannedDueAt:'2026-12-05'}),task('c',{plannedStartAt:'2026-12-05',plannedDueAt:'2026-12-05'})]);
  assert.equal(personnelSummary(person,[mapping],[weekend]).metrics.concurrency,0);
  weekend.management.calendar={'2026-12-05':{working:true}};assert.equal(personnelSummary(person,[mapping],[weekend]).metrics.concurrency,3);
@@ -57,6 +57,14 @@ test('personnel PostgreSQL: configured people only, viewer reads, truthful histo
   await pool.query('INSERT INTO executor_identity_mappings(source_project_id,executor_source_id,person_id,confirmed_by) VALUES($1,$2,$3,$4)',[projectDb,'configured-with-no-tasks',owner.id,owner.id]);
   const read=(extra={})=>readPersonnel(pool,viewer,{corpId:'fake',...extra},new Date('2026-12-01T02:00:00Z'));
   const directory=await read();assert.equal(directory.people.length,1);assert.equal(directory.people.some(p=>p.id===owner.id),false,'configured person without core tasks stays out of directory');assert.equal(directory.people.some(p=>p.id===people.other.id),false,'unmapped identity cannot establish assigned core tasks');assert.equal(directory.people.some(p=>p.id==='unconfigured'),false);assert.equal(directory.people.find(p=>p.id===viewer.id).metrics.inHand,3);
+  assert.equal((await read({personId:viewer.id})).position,null);
+  assert.equal(await migrate(pool),0,'migration repeat is idempotent');
+  await assert.rejects(setPersonnelPosition(pool,viewer,viewer.id,{position:'测试',reason:'越权'},'fake'),{status:403});
+  for(const input of [{position:'x'.repeat(51),reason:'过长'},{position:'测试',reason:''},{position:'测试\n岗位',reason:'非法字符'},{position:'测试',reason:'非法字段',role:'owner'}])await assert.rejects(setPersonnelPosition(pool,owner,viewer.id,input,'fake'),{status:400});
+  await assert.rejects(setPersonnelPosition(pool,owner,viewer.id,{position:'测试',reason:'跨企业'},'another-corp'),{status:404});
+  await setPersonnelPosition(pool,owner,viewer.id,{position:' 测试 ',reason:'隔离岗位配置'},'fake');
+  assert.equal((await read()).people[0].position,'测试');
+  assert.ok((await read({personId:viewer.id,history:true})).items.some(e=>e.kind==='position'&&e.text.includes('测试')));
   const detail=await read({personId:viewer.id});assert.equal(detail.items.length,3);assert.equal(detail.metrics.concurrency,3);assert.equal(detail.metrics.overdue,1);assert.equal(detail.metrics.dueSoon,2);assert.equal(detail.requirementCount,1);assert.equal(detail.deliveryStatus,'none');assert.ok(detail.changes.length<=5);assert.ok(detail.changes.every(c=>!c.text.includes('任务6')));
   const unknown=await read({personId:people.other.id});assert.equal(unknown.metrics.inHand,null);assert.equal(unknown.mappingStatus,'pending');assert.equal(unknown.items.length,0);
   const initialHistory=await read({personId:viewer.id,history:true});await syncVersion(pool,managed.id,async()=>source,options);assert.equal((await read({personId:viewer.id,history:true})).items.length,initialHistory.items.length,'no-change sync creates no personnel changes');
@@ -71,6 +79,12 @@ test('personnel PostgreSQL: configured people only, viewer reads, truthful histo
   const config={origin:'http://127.0.0.1',loginEnabled:true,dingtalk:{corpId:'fake'}};server=createApplication(pool,config);await new Promise(r=>server.listen(0,'127.0.0.1',r));config.origin='http://127.0.0.1:'+server.address().port;
   const session=await establishSession(pool,{corpId:'fake',unionId:'viewer'});const request=(path,method='GET')=>fetch(config.origin+path,{method,headers:{cookie:'vpm_session='+session.token}});
   assert.equal((await fetch(config.origin+'/api/personnel')).status,401);assert.equal((await request('/api/personnel')).status,200);assert.equal((await request('/api/personnel/'+viewer.id)).status,200);assert.equal((await request('/api/personnel/'+viewer.id+'/history')).status,200);assert.equal((await request('/api/access')).status,403);assert.equal((await request('/api/personnel','POST')).status,403);
+  const ownerSession=await establishSession(pool,{corpId:'fake',unionId:'owner'}),ownerActor=await authenticate(pool,ownerSession.token),viewerActor=await authenticate(pool,session.token);
+  const patch=(who,csrf,value)=>fetch(config.origin+'/api/personnel/'+viewer.id+'/position',{method:'PATCH',headers:{cookie:'vpm_session='+who.token,origin:config.origin,'x-csrf-token':csrf,'content-type':'application/json'},body:JSON.stringify(value)});
+  assert.equal((await patch(ownerSession,'wrong',{position:'策划',reason:'CSRF'})).status,403);
+  assert.equal((await patch(session,viewerActor.csrf,{position:'策划',reason:'查看者越权'})).status,403);
+  assert.equal((await patch(ownerSession,ownerActor.csrf,{position:'',reason:'清空岗位'})).status,200);
+  assert.equal((await read({personId:viewer.id})).position,null);assert.ok(await authenticate(pool,session.token),'position change does not revoke login sessions');
   const serialized=await(await request('/api/personnel/'+viewer.id)).text();assert.doesNotMatch(serialized,/NEVER_EXPOSE_UNION|union_id|csrf/);
   await pool.query("UPDATE work_items SET source_status_id='done' WHERE executor_source_id=$1",[sourceId]);assert.equal((await read()).people.length,0,'only terminal tasks do not keep a person in current directory');assert.equal((await read({personId:viewer.id})).metrics.inHand,0);
   await pool.query("UPDATE source_sync_states SET last_status='failed' WHERE managed_version_id=$1",[managed.id]);await assert.rejects(read(),{status:503});

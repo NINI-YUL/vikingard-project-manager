@@ -924,10 +924,11 @@ body.v2-page {
 .config-page .people-access-panel > .config-v2-section-head .section-title, .config-page .people-notice-panel > .config-v2-section-head .section-title { font-size:14px; }
 .config-page .people-access-body, .config-page .people-notice-body { padding:0 18px 18px; }
 .config-page .people-table-wrap { margin:0; overflow-x:auto; }
-.config-page .people-table { table-layout:fixed; min-width:620px; }
+.config-page .people-table { table-layout:fixed; min-width:700px; }
 .config-page .people-table th { background:#f8fafc; color:#687185; font-size:11px; font-weight:500; padding:12px 16px; }
 .config-page .people-table td { color:#465064; font-size:12px; line-height:1.8; padding:16px; vertical-align:middle; }
-.config-page .people-table th:nth-child(1) { width:34%; } .config-page .people-table th:nth-child(2) { width:19%; } .config-page .people-table th:nth-child(3) { width:22%; } .config-page .people-table th:nth-child(4) { width:25%; }
+.config-page .people-table th:nth-child(1) { width:22%; } .config-page .people-table th:nth-child(2) { width:16%; } .config-page .people-table th:nth-child(3) { width:14%; } .config-page .people-table th:nth-child(4) { width:18%; } .config-page .people-table th:nth-child(5) { width:30%; }
+.config-page .people-table td:nth-child(2) { overflow-wrap:anywhere; }
 .config-page .people-name-cell b { color:#344054; font-size:13px; font-weight:600; }
 .config-page .person-cell-note { margin-top:5px; color:#788295; font-size:11px; line-height:1.8; }
 .config-page .person-access, .config-page .person-map { display:inline-block; padding:2px 7px; border-radius:5px; background:#f0f3f8; color:#687185; font-size:10px; font-weight:500; line-height:1.6; }

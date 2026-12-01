@@ -2,12 +2,10 @@ import {transaction} from './database.mjs';
 import {Denied,requireRole,requireCurrentRole} from './security.mjs';
 import {managementResultsFromClient} from './management.mjs';
 import {concurrency,terminal,dayOf} from './management-engine.mjs';
-import {functions} from './function-catalog.mjs';
 
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 const validDue=item=>typeof item.due?.overdue==='boolean'&&(item.due.overdue||typeof item.due?.dueSoon==='boolean');
 const validPlan=item=>{const start=dayOf(item.plannedStartAt),end=dayOf(item.plannedDueAt);return Boolean(start&&end&&start<=end);};
-const orderFunctions=values=>[...new Set(values)].sort((a,b)=>functions.indexOf(a)-functions.indexOf(b)||a.localeCompare(b,'zh-CN'));
 
 // Counts and rows share one assigned-task set. Unknown evidence never becomes zero.
 export function personnelSummary(person,mappings,contexts) {
@@ -44,11 +42,11 @@ export function personnelSummary(person,mappings,contexts) {
       try{metrics.concurrency=concurrency(raw,threshold,contexts[0]?.management?.calendar??{}).attention[0]?.count??0;}catch{}
     } else if(!items.length)metrics.concurrency=0;
   }
-  return {id:person.id,name:person.display_name||'姓名待确认',functions:orderFunctions(related.map(item=>item.functionName).filter(f=>functions.includes(f))),mappingStatus,metrics,requirementCount:reliable&&!uncertain?new Set(items.map(item=>item.versionId+':'+item.requirementId)).size:null,items:identityValid?items:[],errors,notice:!reliable?'身份映射待确认、已停用或来源读取不完整，指标不填零':uncertain?'存在来源或状态未知的工作单，相关指标未知':items.some(item=>!validPlan(item)||!validDue(item))?'存在计划时间或到期判断缺失，相关指标未知':null};
+  return {id:person.id,name:person.display_name||'姓名待确认',position:person.position??null,mappingStatus,metrics,requirementCount:reliable&&!uncertain?new Set(items.map(item=>item.versionId+':'+item.requirementId)).size:null,items:identityValid?items:[],errors,notice:!reliable?'身份映射待确认、已停用或来源读取不完整，指标不填零':uncertain?'存在来源或状态未知的工作单，相关指标未知':items.some(item=>!validPlan(item)||!validDue(item))?'存在计划时间或到期判断缺失，相关指标未知':null};
 }
 
 async function context(client,corpId,versionId,now) {
-  const people=(await client.query('SELECT p.id,p.display_name,p.active,i.enabled AS identity_enabled,i.confirmed FROM people p JOIN identity_mappings i ON i.person_id=p.id WHERE i.corp_id=$1 ORDER BY p.display_name,p.id',[corpId])).rows;
+  const people=(await client.query('SELECT p.id,p.display_name,p.position,p.active,i.enabled AS identity_enabled,i.confirmed FROM people p JOIN identity_mappings i ON i.person_id=p.id WHERE i.corp_id=$1 ORDER BY p.display_name,p.id',[corpId])).rows;
   const versions=(await client.query("SELECT v.id,v.source_project_id,v.display_name,s.last_status,b.unique_id_prefix FROM managed_versions v JOIN source_projects p ON p.id=v.source_project_id JOIN source_sync_states s ON s.managed_version_id=v.id LEFT JOIN source_bindings b ON b.source_project_id=v.source_project_id WHERE v.lifecycle='enrolled' AND p.corp_id=$1 ORDER BY v.enrolled_at,v.id",[corpId])).rows.filter(v=>!versionId||v.id===versionId);
   if(versionId&&!versions.length)throw new Denied(404,'所选活跃版本不存在');
   const mappings=(await client.query('SELECT e.person_id,e.source_project_id,e.executor_source_id,e.enabled,e.confirmed_at FROM executor_identity_mappings e JOIN identity_mappings i ON i.person_id=e.person_id WHERE i.corp_id=$1',[corpId])).rows;
@@ -77,8 +75,8 @@ async function changesFor(client,person,mappings,versions) {
   }
   const feedback=(await client.query('SELECT h.id,h.submitted_at,h.progress_percent,w.id AS item_id,w.source_task_id,w.visible_key,w.title,w.managed_version_id FROM valid_feedback_history h JOIN work_items w ON w.id=h.work_item_id WHERE h.submitter_id=$1 AND w.managed_version_id=ANY($2::uuid[])',[person.id,versionIds])).rows;
   for(const row of feedback)add(row.id,row.submitted_at,'收到有效进度反馈：'+row.progress_percent+'% · '+row.title,'feedback',{workItemId:row.item_id,sourceTaskId:row.source_task_id,versionId:row.managed_version_id,title:row.title,taskNumber:row.visible_key});
-  const audit=(await client.query("SELECT id,occurred_at,action FROM audit_events WHERE subject_id=$1 AND action IN ('identity.change','identity.create','access.bootstrap')",[person.id])).rows;
-  for(const row of audit)add('identity:'+row.id,row.occurred_at,'人员身份映射配置已更新','identity');
+  const audit=(await client.query("SELECT id,occurred_at,action,after_value FROM audit_events WHERE subject_id=$1 AND action IN ('identity.change','identity.create','access.bootstrap','personnel.position.change')",[person.id])).rows;
+  for(const row of audit)add('identity:'+row.id,row.occurred_at,row.action==='personnel.position.change'?'岗位归属调整：'+(row.after_value?.position||'岗位待配置'):'人员身份映射配置已更新',row.action==='personnel.position.change'?'position':'identity');
   for(const m of relatedMappings.filter(m=>versions.some(v=>v.source_project_id===m.source_project_id)))add('mapping:'+m.source_project_id,m.confirmed_at,'执行者身份映射已确认','identity');
   const attempts=(await client.query('SELECT a.id,a.attempted_at,a.result,w.title,w.managed_version_id,w.source_task_id FROM notification_attempts a JOIN notification_jobs n ON n.id=a.job_id JOIN work_items w ON w.id=n.work_item_id WHERE n.recipient_person_id=$1 AND w.managed_version_id=ANY($2::uuid[])',[person.id,versionIds])).rows;
   for(const row of attempts)add(row.id,row.attempted_at,'消息投递'+({sent:'已发送',failed:'失败',unknown:'结果未知'}[row.result]??'状态未知')+' · '+row.title,'delivery',{versionId:row.managed_version_id,sourceTaskId:row.source_task_id,title:row.title});
@@ -109,5 +107,21 @@ export async function readPersonnel(pool,actor,{corpId,versionId=null,personId=n
     const lastAttempt=(await client.query('SELECT a.result,a.attempted_at FROM notification_attempts a JOIN notification_jobs n ON n.id=a.job_id JOIN work_items w ON w.id=n.work_item_id WHERE n.recipient_person_id=$1 AND w.managed_version_id=ANY($2::uuid[]) ORDER BY a.attempted_at DESC,a.id DESC LIMIT 1',[person.id,data.versions.map(v=>v.id)])).rows[0];
     const deliveryStatus=summary.mappingStatus!=='confirmed'?'unavailable':lastAttempt?.result??'none';
     return {...summary,deliveryStatus,changes:changes.slice(0,5),changesError,calculatedAt:now};
+  });
+}
+
+// Profile metadata has no effect on authorization, feedback validity or login sessions.
+export async function setPersonnelPosition(pool,actor,personId,input,corpId) {
+  requireRole(actor,'owner');
+  if(!uuid(personId)||!input||Object.keys(input).some(k=>!['position','reason'].includes(k))||typeof input.position!=='string'||input.position.length>50||/[\x00-\x1f\x7f]/.test(input.position)||typeof input.reason!=='string'||!input.reason.trim()||input.reason.length>500||/[\x00-\x1f\x7f]/.test(input.reason))throw new Denied(400,'请填写有效岗位及修改原因；岗位最多50个字符');
+  const position=input.position.trim()||null;
+  return transaction(pool,async client=>{
+    await requireCurrentRole(client,actor.id,'owner');
+    const person=(await client.query('SELECT p.id,p.position FROM people p JOIN identity_mappings i ON i.person_id=p.id WHERE p.id=$1 AND i.corp_id=$2 FOR UPDATE OF p',[personId,corpId])).rows[0];
+    if(!person)throw new Denied(404,'当前企业没有该人员');
+    if(person.position===position)return {id:personId,position};
+    await client.query('UPDATE people SET position=$2 WHERE id=$1',[personId,position]);
+    await client.query("INSERT INTO audit_events(actor_id,subject_id,action,before_value,after_value,reason) VALUES($1,$2,'personnel.position.change',$3,$4,$5)",[actor.id,personId,{position:person.position},{position},input.reason.trim()]);
+    return {id:personId,position};
   });
 }

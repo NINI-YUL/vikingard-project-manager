@@ -11,7 +11,7 @@ export function requireRole(actor, minimum) {
 }
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const text = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max && !/[\x00-\x1f]/.test(value);
-const safePerson = row => row && ({ id: row.id, displayName: row.display_name, active: row.active, mappingEnabled: row.enabled, confirmed: row.confirmed, role: row.role });
+const safePerson = row => row && ({ id: row.id, displayName: row.display_name, position: row.position ?? null, active: row.active, mappingEnabled: row.enabled, confirmed: row.confirmed, role: row.role });
 async function actorNow(client, id) {
   if (!uuid(id)) return null;
   const result = await client.query(`SELECT p.id, g.role FROM people p JOIN identity_mappings i ON i.person_id=p.id JOIN access_grants g ON g.person_id=p.id
