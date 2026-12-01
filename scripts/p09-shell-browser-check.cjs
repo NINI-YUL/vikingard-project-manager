@@ -1229,8 +1229,17 @@ const calendarFixture = {
       }
     });
     await page.reload();
-    const manualDelete = page.getByRole('button', { name: '人工确认删除', exact: true });
-    await manualDelete.waitFor(); await manualDelete.click();
+    const manualDelete = page.getByRole('button', { name: '删除', exact: true });
+    await manualDelete.waitFor();
+    for (const width of [375, 768, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      const position = await manualDelete.evaluate(button => {
+        const view = button.closest('td').querySelector('a').getBoundingClientRect(), bounds = button.getBoundingClientRect();
+        return { below: bounds.top >= view.bottom, aligned: Math.abs(bounds.left - view.left) < 1, size: getComputedStyle(button).fontSize };
+      });
+      assert.deepEqual(position, { below: true, aligned: true, size: '11px' }, width + 'px delete entry sits below view task');
+    }
+    await manualDelete.click();
     let deletionDialog = page.getByRole('dialog', { name: '人工确认删除', exact: true });
     for (const width of [375, 768, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
@@ -1266,7 +1275,7 @@ const calendarFixture = {
     await page.route('**/api/me', route => route.fulfill({ json: { id: 'viewer', displayName: '查看者', role: 'viewer', csrf: 'fake-csrf' } }));
     await page.reload();
     await page.getByRole('region', { name: '当前异常工单', exact: true }).waitFor();
-    assert.equal(await page.getByRole('button', { name: '人工确认删除', exact: true }).count(), 0, 'viewer has no deletion entry');
+    assert.equal(await page.getByRole('button', { name: '删除', exact: true }).count(), 0, 'viewer has no deletion entry');
     assert.deepEqual(errors, []);
     for (const message of consoleErrors) {
       const expectedStatus = expectedHttpFailures.get(message.url);

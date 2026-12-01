@@ -1973,7 +1973,8 @@ async function renderAnomalies(current, view) {
     if (['admin', 'owner'].includes(state.actor.role)) {
       const restore = item.manualDeletion?.state === 'review' && item.sourcePresence === 'current';
       if (restore || (item.manualDeletion?.state !== 'confirmed' && ['missing_unknown', 'deleted_confirmed'].includes(item.sourcePresence))) {
-        actions.append(node('span', null, ' · '), button(restore ? '确认恢复跟踪' : '人工确认删除', () => openDeletionReview(context.version, item, restore ? 'restore' : 'confirm'), 'link-button'));
+        if (restore) actions.append(node('span', null, ' · '));
+        actions.append(button(restore ? '确认恢复跟踪' : '删除', () => openDeletionReview(context.version, item, restore ? 'restore' : 'confirm'), restore ? 'link-button' : 'link-button anomaly-delete'));
       }
     }
     for (const trigger of [number.firstElementChild, title.firstElementChild, actions.firstElementChild]) {
