@@ -21,6 +21,31 @@ test('P05 PostgreSQL config preview/save, inheritance, role checks, mapping reco
   let result=await managementResults(pool,version.id);
   const factTask=result.items.find(i=>i.sourceTaskId===taskId),storedTask=(await pool.query('SELECT source_presence,last_synced_at FROM work_items WHERE source_task_id=$1',[taskId])).rows[0];
   assert.equal(factTask.sourcePresence,storedTask.source_presence);assert.equal(new Date(factTask.lastSyncedAt).getTime(),storedTask.last_synced_at.getTime());
+  const original=(await source()),rootItem=original.items[0];
+  const removed={sourceTaskId:taskId,presence:'out_of_scope',scopeTarget:{projectId:project,versionId:'e'.repeat(24),versionName:'无需跟踪的新迭代'}};
+  const syncOptions={actorId:owner.id,reason:'隔离范围变更'};
+  const movedSnapshot={...original,items:[rootItem],reconciliations:[removed]};
+  await syncVersion(pool,version.id,async()=>movedSnapshot,syncOptions);
+  let moved=await managementResults(pool,version.id);
+  assert.equal(moved.items.some(i=>i.sourceTaskId===taskId),false);
+  assert.deepEqual(moved.requirements[0].stages.foundation.plannedCompletion,{latestDate:null,unknownCount:0});
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM work_items')).rows[0].n,2,'history retained');
+  const scopeEvents=async()=>(await pool.query("SELECT * FROM audit_events WHERE action='source.scope.changed' ORDER BY id")).rows;
+  let scopeAudit=await scopeEvents();assert.equal(scopeAudit.length,1);assert.equal(scopeAudit[0].after_value.scopeTarget.versionName,'无需跟踪的新迭代');
+  await syncVersion(pool,version.id,async()=>movedSnapshot,syncOptions);
+  assert.equal((await scopeEvents()).length,1,'repeated sync does not repeat scope audit');
+  for(const presence of ['access_restricted','missing_unknown']) {
+   await syncVersion(pool,version.id,async()=>({...original,items:[rootItem],reconciliations:[{sourceTaskId:taskId,presence}]}),syncOptions);
+   assert.ok((await managementResults(pool,version.id)).items.find(i=>i.sourceTaskId===taskId).issues.some(i=>i.includes('来源')));
+  }
+  await syncVersion(pool,version.id,async()=>movedSnapshot,syncOptions);
+  await syncVersion(pool,version.id,source,syncOptions);
+  result=await managementResults(pool,version.id);
+  assert.ok(result.items.some(i=>i.sourceTaskId===taskId));
+  scopeAudit=await scopeEvents();assert.equal(scopeAudit.at(-1).after_value.sourcePresence,'current');assert.match(scopeAudit.at(-1).reason,/恢复跟踪/);
+  await syncVersion(pool,version.id,async()=>({...original,items:[original.items[1]],reconciliations:[{sourceTaskId:rootId,presence:'out_of_scope'}]}),syncOptions);
+  assert.equal((await managementResults(pool,version.id)).requirements.length,0,'removed requirement exits denominator');
+  await syncVersion(pool,version.id,source,syncOptions);
   assert.equal(result.requirements[0].rules.detail.source,'version');assert.equal(result.requirements[0].rules.foundation.source,'system');assert.equal(result.requirements[0].rules.schedules.source,'requirement');
   await save({kind:'rules',scope:'version',scopeKey:version.id,values:{},restoreKeys:['detail'],reason:'恢复继承'});result=await managementResults(pool,version.id);assert.equal(result.requirements[0].rules.detail.source,'system');
   await assert.rejects(save({kind:'rules',scope:'version',scopeKey:version.id,values:{concurrency:5},reason:'禁止下层阈值'}),{status:400});
@@ -34,6 +59,8 @@ test('P05 PostgreSQL config preview/save, inheritance, role checks, mapping reco
   await pool.query("UPDATE work_items SET source_status_id='pending',planned_due_at='2026-11-26T10:00:00+08:00' WHERE source_task_id=$1",[taskId]);
   const boundary=await managementResults(pool,version.id,new Date('2026-11-23T10:00:00+08:00'));
   assert.deepEqual(boundary.calendar['2026-11-14'],{working:true,intervals:[{start:'09:00',end:'12:00'}]});
+  assert.deepEqual(boundary.requirements[0].stages.foundation.plannedCompletion,{latestDate:'2026-11-26',unknownCount:0});
+  assert.deepEqual(boundary.requirements[0].stages.detail.plannedCompletion,{latestDate:'2026-11-26',unknownCount:0});
   const professional=boundary.items.find(item=>item.sourceTaskId===taskId);
   assert.equal(professional.due.dueSoon,true);assert.equal(professional.due.workingDaysUntil,3);assert.equal(professional.requirementTitle,'核心需求');assert.equal(professional.executorName,'owner');assert.equal(professional.parentSourceTaskId,rootId);assert.equal(professional.typeName,'子需求');assert.equal(new Date(professional.plannedStartAt).toISOString(),'2026-11-16T02:00:00.000Z');
   await pool.query("UPDATE executor_identity_mappings SET enabled=false WHERE executor_source_id='source-person'");
@@ -49,6 +76,12 @@ test('P05 PostgreSQL config preview/save, inheritance, role checks, mapping reco
   own.csrf=(await authenticate(pool,own.token)).csrf;view.csrf=(await authenticate(pool,view.token)).csrf;
   const request=(path,session,method='GET',body,csrf=true)=>fetch(config.origin+path,{method,headers:{...(session?{cookie:'vpm_session='+session.token}:{}),...(method==='POST'?{'Content-Type':'application/json',Origin:config.origin,'x-csrf-token':csrf?session.csrf:''}:{})},...(body?{body:JSON.stringify(body)}:{})});
   assert.equal((await request('/api/management')).status,401);assert.equal((await request('/api/management',view)).status,200);assert.equal((await request('/api/management/versions/'+version.id,view)).status,200);assert.equal((await request('/api/management/save',view,'POST',rule)).status,403);assert.equal((await request('/api/management/save',own,'POST',rule,false)).status,403);
+  const beforeMove=await request('/api/versions/'+version.id+'/tasks',view);assert.equal((await beforeMove.json()).total,2);
+  await syncVersion(pool,version.id,async()=>movedSnapshot,syncOptions);
+  const activeTasks=await (await request('/api/versions/'+version.id+'/tasks',view)).json();
+  assert.equal(activeTasks.total,1);assert.equal(activeTasks.items.some(i=>i.sourceTaskId===taskId),false);
+  assert.equal((await request('/api/versions/'+version.id+'/tasks/'+taskId+'/history?kind=observations&offset=0',view)).status,200,'removed task history stays accessible');
+  await syncVersion(pool,version.id,source,syncOptions);
   const versionResponse=await request('/api/versions',view);assert.equal(versionResponse.status,200);assert.equal((await versionResponse.json()).find(v=>v.id===version.id).uniqueIdPrefix,'Viking');
   const httpPreview=await request('/api/management/preview',own,'POST',rule);assert.equal(httpPreview.status,200);const prepared=await httpPreview.json();assert.equal((await request('/api/management/save',own,'POST',{...rule,confirmed:true,expectedRevision:prepared.revision,previewToken:prepared.previewToken})).status,200);
   assert.ok((await managementCatalog(pool)).projects[0].statuses.every(s=>s.workflowId==='wf'&&s.workflowName==='中文工作流'));assert.ok((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE action LIKE 'management.%'")).rows[0].n>=10);

@@ -100,3 +100,20 @@ test('P05 duration uses Beijing work intervals, deduplicates same-day reopen and
  const overtime={ '2026-11-15':{working:true,intervals:[{start:'14:00',end:'15:00'}]} };const weekend=timing([{at:'2026-11-15T06:00:00Z',statusId:'dev'},{at:'2026-11-15T07:00:00Z',statusId:'devEnd'}],maps,{syncStartAt:'2026-11-01T00:00:00Z',now:new Date('2026-11-20T00:00:00Z'),calendar:overtime});assert.equal(weekend.development.hours,1);assert.equal(weekend.development.workingDays,0.2);
  assert.equal(durationDays(8.475),1.2);assert.equal(durationDays(0),0);assert.throws(()=>durationDays(-1));
 });
+
+test('stage forecasts use every in-scope professional task, preserve unknown dates and apply Beijing days',()=>{
+ const root=item('r','需求'),rules=effectiveRules([{scope:'system',values:{foundation:['UI界面'],detail:['UI图标']}}]);
+ const ui=item('ui','子需求','r',{function_name:'UI界面',planned_due_at:'2026-11-30T18:00:00Z'});
+ const missing=item('missing','子需求','r',{function_name:'UI界面',planned_due_at:null});
+ const icon=item('icon','子需求','r',{function_name:'UI图标',planned_due_at:'2026-12-05'});
+ const invalid=item('invalid','子需求','r',{function_name:'UI图标',planned_due_at:'invalid'});
+ const excluded=[item('test','测试任务','r',{planned_due_at:'2027-01-01'}),item('aux','辅助子单','r',{planned_due_at:'2027-01-02'}),item('other','需求'),item('other-child','子需求','other',{function_name:'UI界面',planned_due_at:'2027-02-01'})];
+ let result=stages(root,[root,ui,missing,icon,invalid,...excluded],rules,maps);
+ assert.deepEqual(result.foundation.plannedCompletion,{latestDate:'2026-12-01',unknownCount:1});
+ assert.deepEqual(result.detail.plannedCompletion,{latestDate:'2026-12-05',unknownCount:2});
+ ui.planned_due_at=null;icon.planned_due_at=null;
+ result=stages(root,[root,ui,missing,icon,invalid],rules,maps);
+ assert.deepEqual(result.foundation.plannedCompletion,{latestDate:null,unknownCount:2});
+ assert.deepEqual(result.detail.plannedCompletion,{latestDate:null,unknownCount:4});
+ assert.deepEqual(stages(root,[root],rules,maps).foundation.plannedCompletion,{latestDate:null,unknownCount:0});
+});

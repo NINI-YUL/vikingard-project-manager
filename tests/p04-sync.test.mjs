@@ -21,6 +21,19 @@ test('P04 missing task reconciliation distinguishes explicit evidence without in
  for(const [code,expected] of [[403,'access_restricted'],[404,'missing_unknown']]){const source=createTeambitionSource(config,query({'task-detail':async()=>{const e=new Error('fixed');e.sourceStatus=code;throw e;}}));assert.equal((await source.read({projectId:project,sourceVersionId:version,knownTaskIds:['4'.repeat(24)]})).reconciliations[0].presence,expected);}
  await assert.rejects(createTeambitionSource(config,query({'task-detail':async()=>{throw new Error('network');}})).read({projectId:project,sourceVersionId:version,knownTaskIds:['4'.repeat(24)]}));
 });
+test('scope reconciliation preserves destination and missing fields never prove removal',async()=>{
+ const movedTask='4'.repeat(24),target='5'.repeat(24);
+ const source=createTeambitionSource(config,query({'task-detail':async()=>({result:[{id:movedTask,projectId:project,sprintId:target,isArchived:false}]}),'sprint-query':async args=>({result:[{id:args.at(-1),projectId:project,name:args.at(-1)===target?'目标迭代':'受控版本'}]})}));
+ const data=await source.read({projectId:project,sourceVersionId:version,knownTaskIds:[movedTask]});
+ assert.deepEqual(data.reconciliations[0].scopeTarget,{projectId:project,versionId:target,versionName:'目标迭代'});
+ validateHistory(data,data.items,[movedTask]);
+ for(const detail of [{id:movedTask},{id:movedTask,projectId:project}]) {
+  const source=createTeambitionSource(config,query({'task-detail':async()=>({result:[detail]})}));
+  assert.equal((await source.read({projectId:project,sourceVersionId:version,knownTaskIds:[movedTask]})).reconciliations[0].presence,'missing_unknown');
+ }
+ const noSprint=createTeambitionSource(config,query({'task-detail':async()=>({result:[{id:movedTask,projectId:project,sprintId:null}]})}));
+ assert.equal((await noSprint.read({projectId:project,sourceVersionId:version,knownTaskIds:[movedTask]})).reconciliations[0].presence,'out_of_scope');
+});
 test('P04 partial activity pagination cannot produce a successful snapshot',async()=>{
  let n=0;const read=createTeambitionSource(config,query({'task-activity':async()=>{if(++n===2)throw new Error('page failed');return {result:[{id:'event-1'}],nextPageToken:'next'};}}));await assert.rejects(read.read({projectId:project,sourceVersionId:version}));
  assert.throws(()=>validateHistory({reconciliations:[]},[],['missing']));

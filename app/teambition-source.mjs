@@ -7,6 +7,12 @@ import { createTeambitionSourceReader } from './version-source.mjs';
 const execute = promisify(execFile);
 const id = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
 const actions = new Map(['query','sprint-query','sfc-query','customfield-query','taskflow-query','tfs-query','task-query'].map(action=>[action,['project',action]]));
+async function mapLimited(items, limit, worker) {
+  const result = new Array(items.length); let next = 0;
+  async function run() { while (true) { const index = next++; if (index >= items.length) return; result[index] = await worker(items[index], index); } }
+  await Promise.all(Array.from({length: Math.min(limit, items.length)}, run));
+  return result;
+}
 actions.set('task-detail',['task','query']);
 actions.set('task-activity',['task','activity']);
 export function validateTeambitionConfig(value) {
@@ -97,8 +103,8 @@ export function createTeambitionSource(config, query = createCliQuery(config.cli
       if (!workflowIds.length || !workflowIds.every(id)) throw new Error('任务类型缺少工作流绑定');
       const workflowNames=names(rows(await query('taskflow-query',[...args,'--id',workflowIds.join(',')])));
       if(workflowIds.some(id=>!Object.hasOwn(workflowNames,id)))throw new Error('工作流名称定义不完整');
-      const statuses = [];
-      for (const workflowId of workflowIds) statuses.push(...rows(await query('tfs-query',[...args,'--taskflow-id',workflowId])).map(status=>({...status,workflowId})));
+      const statusGroups = await Promise.all(workflowIds.map(async workflowId => rows(await query('tfs-query',[...args,'--taskflow-id',workflowId])).map(status=>({...status,workflowId}))));
+      const statuses = statusGroups.flat();
       const statusNames = names(statuses);
       const definitions = rows(await query('customfield-query',[...args,'--id',config.categoryFieldId+','+config.functionFieldId]));
       for (const [fieldId,name] of [[config.categoryFieldId,'工单分类'],[config.functionFieldId,'职能']]) {
@@ -113,30 +119,45 @@ export function createTeambitionSource(config, query = createCliQuery(config.cli
         ...(pageToken ? ['--page-token',pageToken] : [])
       ])});
       const snapshot = await read();
-      const currentIds=new Set(snapshot.items.map(item=>item.sourceTaskId)),reconciliations=[];
+      const currentIds=new Set(snapshot.items.map(item=>item.sourceTaskId)),reconciliations=[],targetVersions=new Map();
       for(const taskId of knownTaskIds.filter(id=>!currentIds.has(id))) {
         if(!id(taskId))throw new Error('来源任务标识不合法');
         let detail;
         try {const found=rows(await query('task-detail',['--task-id',taskId,'--include-archived']));if(found.length>1)throw new Error('任务详情不唯一');detail=found[0];}
         catch(error){if(error.sourceStatus===403){reconciliations.push({sourceTaskId:taskId,presence:'access_restricted'});continue;}if(error.sourceStatus===404){reconciliations.push({sourceTaskId:taskId,presence:'missing_unknown'});continue;}throw error;}
         if(detail && (detail.id ?? detail.taskId)!==taskId)throw new Error('任务详情对象不匹配');
-        const presence=!detail?'missing_unknown':detail.isDeleted===true?'deleted_confirmed':detail.isArchived===true?'archived':detail.projectId!==projectId||detail.sprintId!==sourceVersionId?'out_of_scope':'missing_unknown';
-        reconciliations.push({sourceTaskId:taskId,presence});
+        const presence=!detail?'missing_unknown':detail.isDeleted===true?'deleted_confirmed':detail.isArchived===true?'archived':(id(detail.projectId)&&detail.projectId!==projectId)||(detail.projectId===projectId&&(detail.sprintId===null||id(detail.sprintId))&&detail.sprintId!==sourceVersionId)?'out_of_scope':'missing_unknown';
+        let scopeTarget;
+        if(presence==='out_of_scope') {
+          const targetId=detail.sprintId??null;
+          let versionName=null;
+          if(detail.projectId===projectId&&id(targetId)) {
+            if(!targetVersions.has(targetId)) {
+              const versions=rows(await query('sprint-query',[...args,'--id',targetId]));
+              targetVersions.set(targetId,versions.find(v=>(v.id??v._id)===targetId)?.name??null);
+            }
+            versionName=targetVersions.get(targetId);
+          }
+          scopeTarget={projectId:detail.projectId,versionId:targetId,versionName};
+        }
+        reconciliations.push({sourceTaskId:taskId,presence,...(scopeTarget?{scopeTarget}:{})});
       }
-      const activities=[];
-      for(const item of snapshot.items) {
+      // shortcut: six concurrent activity reads; lower this if Teambition rate limits the source.
+      const activityGroups = await mapLimited(snapshot.items, 6, async item => {
         if(!id(item.sourceTaskId))throw new Error('来源任务标识不合法');
-        let pageToken;const cursors=new Set(),eventIds=new Set();
+        const group=[]; let pageToken; const cursors=new Set(), eventIds=new Set();
         for(let page=0;page<100;page++) {
           const data=await query('task-activity',['--task-id',item.sourceTaskId,'--actions=','--page-size','100',...(pageToken?['--page-token',pageToken]:[])]);
           if(!Array.isArray(data.result) || (data.nextPageToken!=null && typeof data.nextPageToken!=='string'))throw new Error('来源动态分页不合法');
-          for(const activity of data.result){if(eventIds.has(activity.id))throw new Error('来源动态重复');eventIds.add(activity.id);activities.push({sourceTaskId:item.sourceTaskId,activity});}
+          for(const activity of data.result){if(eventIds.has(activity.id))throw new Error('来源动态重复');eventIds.add(activity.id);group.push({sourceTaskId:item.sourceTaskId,activity});}
           pageToken=data.nextPageToken || '';
           if(!pageToken)break;
           if(page===99 || (cursors.has(pageToken)&&!data.result.length))throw new Error('来源动态分页未完成');
           cursors.add(pageToken);
         }
-      }
+        return group;
+      });
+      const activities=activityGroups.flat();
       return {...snapshot,reconciliations,activities,binding:{uniqueIdPrefix:project.uniqueIdPrefix,organizationId:config.organizationId,categoryFieldId:config.categoryFieldId,functionFieldId:config.functionFieldId,functionOptions,typeNames,statusNames,statusDefinitions:statuses.map(status=>({id:status.id??status._id,name:status.name,workflowId:status.workflowId,workflowName:workflowNames[status.workflowId]}))}};
     }
   };

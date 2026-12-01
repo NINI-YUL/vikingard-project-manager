@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {readJson} from '../app/config.mjs';
+import {poolFor,migrate} from '../app/database.mjs';
+import {bootstrap,establishSession,authenticate} from '../app/security.mjs';
+import {enrollVersion,syncVersion} from '../app/version-source.mjs';
+import {managementResults} from '../app/management.mjs';
+import {reviewDeletion} from '../app/manual-deletion.mjs';
+import {createApplication} from '../app/server.mjs';
+
+test('manual deletion validates permission, explicit confirmation and reason before database writes',async()=>{
+ const pool={connect(){throw Error('unexpected database write');}},id=randomUUID();
+ await assert.rejects(reviewDeletion(pool,{id,role:'viewer'},id,id,{action:'confirm',confirmed:true,reason:'核实'}),{status:403});
+ for(const input of [{action:'confirm',reason:'核实'},{action:'confirm',confirmed:true,reason:' '},{action:'confirm',confirmed:true,reason:'核实',sourcePresence:'deleted_confirmed'},{action:'unknown',confirmed:true,reason:'核实'}])await assert.rejects(reviewDeletion(pool,{id,role:'admin'},id,id,input),{status:400});
+});
+
+test('manual deletion PostgreSQL lifecycle preserves source, audit, authorization and recovery',{skip:!process.env.VIKINGPM_TEST_CONFIG},async()=>{
+ const db=readJson(process.env.VIKINGPM_TEST_CONFIG);assert.equal(db.database,'vikingpm_p01p02_test');assert.equal(db.user,'vikingpm_migrator');assert.equal(db.host,'127.0.0.1');
+ const schema='deletion_'+randomBytes(8).toString('hex'),setup=poolFor(db);await setup.query('CREATE SCHEMA '+schema);const pool=poolFor({...db,options:'-c search_path='+schema});let server;
+ try {
+  await migrate(pool);assert.equal(await migrate(pool),0,'migration rerun is idempotent');
+  await bootstrap(pool,{confirmed:true,corpId:'fake',reason:'隔离',people:[{displayName:'owner',unionId:'owner',role:'owner'},{displayName:'viewer',unionId:'viewer',role:'viewer'},{displayName:'admin',unionId:'admin',role:'admin'}]},'fake');
+  const people=Object.fromEntries((await pool.query('SELECT p.id,i.union_id,g.role FROM people p JOIN identity_mappings i ON i.person_id=p.id JOIN access_grants g ON g.person_id=p.id')).rows.map(p=>[p.union_id,p]));
+  const owner=people.owner,project='a'.repeat(24),sprint='b'.repeat(24),task='c'.repeat(24);
+  const version=await enrollVersion(pool,{corpId:'fake',projectId:project,projectName:'隔离项目',versionId:sprint,versionName:'隔离版本',ownerId:owner.id,reason:'隔离'},owner.id);
+  const item={sourceTaskId:task,visibleKey:'107055',title:'人工删除验证',typeName:'任务',sourceStatusId:'pending',status:'待处理'};
+  const snapshot={items:[item],activities:[]},options={actorId:owner.id,reason:'隔离同步'};
+  await syncVersion(pool,version.id,async()=>snapshot,options);
+  const stored=async()=>(await pool.query('SELECT * FROM work_items WHERE source_task_id=$1',[task])).rows[0],initial=await stored(),id=initial.id;
+  const confirm={action:'confirm',confirmed:true,reason:'已在 TB 人工核实删除'};
+  await assert.rejects(reviewDeletion(pool,owner,version.id,id,confirm),{status:409});
+  await syncVersion(pool,version.id,async()=>({items:[],activities:[],reconciliations:[{sourceTaskId:task,presence:'access_restricted'}]}),options);
+  await assert.rejects(reviewDeletion(pool,owner,version.id,id,confirm),{status:409},'cannot dismiss access restriction');
+  const missing={items:[],activities:[],reconciliations:[{sourceTaskId:task,presence:'missing_unknown'}]};
+  await syncVersion(pool,version.id,async()=>missing,options);
+  await assert.rejects(reviewDeletion(pool,owner,randomUUID(),id,confirm),{status:404});
+  await pool.query("UPDATE access_grants SET role='viewer' WHERE person_id=$1",[people.admin.id]);
+  await assert.rejects(reviewDeletion(pool,people.admin,version.id,id,confirm),{status:403},'stale actor is checked against database');
+  const config={origin:'http://127.0.0.1',loginEnabled:true,dingtalk:{corpId:'fake'}};
+  server=createApplication(pool,config);await new Promise(r=>server.listen(0,'127.0.0.1',r));config.origin='http://127.0.0.1:'+server.address().port;
+  const own=await establishSession(pool,{corpId:'fake',unionId:'owner'}),viewer=await establishSession(pool,{corpId:'fake',unionId:'viewer'});own.csrf=(await authenticate(pool,own.token)).csrf;viewer.csrf=(await authenticate(pool,viewer.token)).csrf;
+  const endpoint='/api/management/versions/'+version.id+'/items/'+id+'/deletion-review';
+  const request=(path,session,body,csrf=true)=>fetch(config.origin+path,{method:body?'POST':'GET',headers:{cookie:'vpm_session='+session.token,...(body?{'content-type':'application/json',origin:config.origin,'x-csrf-token':csrf?session.csrf:''}:{})},...(body?{body:JSON.stringify(body)}:{})});
+  assert.equal((await request(endpoint,viewer,confirm)).status,403);
+  assert.equal((await request(endpoint,own,confirm,false)).status,403);
+  assert.equal((await request(endpoint,own,{...confirm,confirmed:false})).status,400);
+  const outcomes=await Promise.all([request(endpoint,own,confirm),request(endpoint,own,confirm)]);assert.deepEqual(outcomes.map(r=>r.status).sort(),[200,409]);
+  const confirmed=await stored();assert.equal(confirmed.source_presence,'missing_unknown');assert.deepEqual(confirmed.raw_source,initial.raw_source);assert.equal(confirmed.manual_deletion.state,'confirmed');assert.equal(confirmed.manual_deletion.actorId,owner.id);assert.equal(confirmed.manual_deletion.reason,confirm.reason);
+  assert.equal((await managementResults(pool,version.id)).items.length,0);
+  const list=await (await request('/api/versions/'+version.id+'/tasks',own)).json();assert.equal(list.total,0);assert.deepEqual(list.items,[]);
+  assert.equal((await request('/api/versions/'+version.id+'/tasks/'+task+'/history?kind=observations&offset=0',own)).status,200);
+  const audits=async()=>(await pool.query("SELECT * FROM audit_events WHERE action LIKE 'work_item.deletion.%' ORDER BY id")).rows;
+  assert.equal((await audits()).length,1);
+  await syncVersion(pool,version.id,async()=>missing,options);assert.deepEqual((await stored()).manual_deletion,confirmed.manual_deletion);assert.equal((await audits()).length,1);
+  await syncVersion(pool,version.id,async()=>snapshot,options);
+  const reappeared=await stored();assert.equal(reappeared.manual_deletion.state,'review');assert.equal(reappeared.manual_deletion.reason,confirm.reason);assert.equal(reappeared.source_presence,'current');
+  assert.ok((await managementResults(pool,version.id)).items[0].issues.includes('曾人工确认删除，来源已重新可读，请复核'));
+  assert.equal((await audits()).filter(a=>a.action==='work_item.deletion.reappeared').length,1);
+  await syncVersion(pool,version.id,async()=>snapshot,options);assert.equal((await audits()).length,2);
+  assert.equal((await request(endpoint,own,{action:'restore',confirmed:true,reason:'已核对来源，恢复跟踪'})).status,200);
+  assert.equal((await stored()).manual_deletion,null);assert.equal((await audits()).length,3);assert.equal((await audits()).at(-1).actor_id,owner.id);
+  assert.equal((await managementResults(pool,version.id)).items[0].issues.some(i=>i.includes('人工确认删除')),false);
+  assert.equal((await request(endpoint,own,{action:'restore',confirmed:true,reason:'重复恢复'})).status,409);
+  await syncVersion(pool,version.id,async()=>missing,options);
+  await reviewDeletion(pool,owner,version.id,id,confirm);
+  await syncVersion(pool,version.id,async()=>snapshot,options);
+  await syncVersion(pool,version.id,async()=>missing,options);
+  await assert.rejects(reviewDeletion(pool,owner,version.id,id,{action:'restore',confirmed:true,reason:'来源又缺失'}),{status:409});
+  await reviewDeletion(pool,owner,version.id,id,{...confirm,reason:'再次核实删除'});
+  assert.equal((await stored()).manual_deletion.reason,'再次核实删除');
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM work_items')).rows[0].n,1);
+ } finally {if(server)await new Promise(r=>server.close(r));await pool.end();assert.match(schema,/^deletion_[a-f0-9]{16}$/);await setup.query('DROP SCHEMA '+schema+' CASCADE');await setup.end();}
+});

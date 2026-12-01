@@ -38,31 +38,38 @@ facts[1].semantic = 'delivered';
 facts[1].rawStatus = '已完成';
 facts[1].timing.development = { unknown: false, workingDays: 3, rounds: [{ start: '2026-11-19T02:00:00Z', end: '2026-11-24T02:00:00Z', unknown: false }] };
 facts[2].timing.development = { unknown: false, workingDays: 2, rounds: [{ start: '2026-11-25T02:00:00Z', end: null, unknown: false }] };
+facts[1].risk={level:'normal',reason:'工单已结束',feedback:null};
+facts[2].timeProgressPercent=80; facts[2].risk={level:'high',reason:'有效表单反馈：存在风险',feedback:{progressPercent:45,submittedAt:'2026-11-23T10:00:00+08:00',situation:'存在风险',note:'风险原因：接口延期\n预估延期时间：2天\n所需协助：接口联调'},plannedProgressPercent:72,lagPercentagePoints:27};
+facts[2].executorPersonId='person-a';facts[2].executorSourceId='source-a';
+facts[5].timeProgressPercent=70; facts[5].risk={level:'watch',reason:'反馈落后提交时的计划进度达到20个百分点',feedback:{progressPercent:40,submittedAt:'2026-11-23T10:00:00+08:00',situation:'进度正常',note:''},plannedProgressPercent:60,lagPercentagePoints:20};
+facts[5].executorPersonId='person-b';facts[5].executorSourceId='source-b';
 facts[0].key = '107541';
 facts[4].title = '第二个核心需求';
 facts[4].key = '107550';
 facts[5].parentSourceTaskId = 'root-2';
+facts[5].requirementTitle = '第二个核心需求';
 function management(index) {
   const requirement = {
-    id: 'root', title: '测试核心需求',
+    rules: { foundation: { value: ['UI界面'] } },
+    id: 'requirement-root', title: '测试核心需求', risk:{level:'high',high:1,watch:0,unknown:0},
     stages: {
-      foundation: { calculable: true, complete: false, completedCount: 0, totalCount: 2, incompleteFunctions: ['UI界面', '客户端'], missingFunctions: ['客户端'], blockedTaskCount: 2 },
-      detail: { calculable: true, complete: false, completedCount: 0, totalCount: 3, incompleteFunctions: ['UI界面', '客户端', 'UI图标'], missingFunctions: ['UI图标'], blockedTaskCount: 3 },
+      foundation: { plannedCompletion: { latestDate: '2026-12-01', unknownCount: 1 }, calculable: true, complete: false, completedCount: 0, totalCount: 2, incompleteFunctions: ['UI界面', '客户端'], missingFunctions: ['客户端'], blockedTaskCount: 2 },
+      detail: { plannedCompletion: { latestDate: '2026-12-05', unknownCount: 0 }, calculable: true, complete: false, completedCount: 0, totalCount: 3, incompleteFunctions: ['UI界面', '客户端', 'UI图标'], missingFunctions: ['UI图标'], blockedTaskCount: 3 },
       test: { calculable: false, complete: false, completedCount: 0, totalCount: 3, blockedTaskCount: 3, missingFunctions: [] }
     }
   };
   const secondRequirement = {
-    id: 'root-2', title: '第二个核心需求',
+    id: 'requirement-root-2', title: '第二个核心需求', risk:{level:'watch',high:0,watch:1,unknown:0},
     stages: {
-      foundation: { calculable: true, complete: true, completedCount: 1, totalCount: 1, incompleteFunctions: [], missingFunctions: [], blockedTaskCount: 0 },
-      detail: { calculable: true, complete: true, completedCount: 1, totalCount: 1, incompleteFunctions: [], missingFunctions: [], blockedTaskCount: 0 },
+      foundation: { plannedCompletion: { latestDate: null, unknownCount: 6 }, calculable: true, complete: true, completedCount: 1, totalCount: 1, incompleteFunctions: [], missingFunctions: [], blockedTaskCount: 0 },
+      detail: { plannedCompletion: { latestDate: null, unknownCount: 10 }, calculable: true, complete: true, completedCount: 1, totalCount: 1, incompleteFunctions: [], missingFunctions: [], blockedTaskCount: 0 },
       test: { calculable: true, complete: true, completedCount: 1, totalCount: 1, incompleteFunctions: [], missingFunctions: [], blockedTaskCount: 0 }
     }
   };
   return {
     calendar: { '2026-11-21': { working: true }, '2026-11-23': { working: false } },
     versionId: versionIds[index],
-    items: index ? [fact('server', 'professional', '服务端', { overdue: true, workingDays: 2 })] : facts,
+    items: (index ? [fact('server', 'professional', '服务端', { overdue: true, workingDays: 2 })] : facts).map(item => item.id === 'root' ? { ...item, id: 'requirement-root' } : item.id === 'root-2' ? { ...item, id: 'requirement-root-2' } : item),
     requirements: index ? [] : [requirement, secondRequirement],
     progress: {
       coreRequirementCount: 1, foundation: { total: 1, completed: 0, percent: 0 },
@@ -119,12 +126,13 @@ const calendarFixture = {
         data = management(versionIds.indexOf(url.pathname.split('/').at(-1)));
         if (new URL(page.url()).searchParams.get('scenario') === 'actual-timeline') {
           const build = (id, values) => ({ ...fact(id, 'professional', '客户端', null), plannedStartAt: '2026-11-20', plannedDueAt: '2026-11-22', ...values });
-          data.items = [facts[0],
+          data.items = [{ ...facts[0], id: 'requirement-root' },
             build('single-day', { semantic: 'delivered', rawStatus: '已完成', timing: { development: { unknown: false, workingDays: 1, rounds: [{ start: '2026-11-23', end: '2026-11-23' }] } } }),
             build('unplanned', { plannedStartAt: null, plannedDueAt: null, planWorkingDays: null, timing: { development: { unknown: false, workingDays: 2, rounds: [{ start: '2026-11-18', end: null }] } } }),
             build('future-start', { timing: { development: { unknown: false, rounds: [{ start: '2026-12-15', end: null }] } } }),
             build('future-today', { timing: { development: { unknown: false, workingDays: 0, rounds: [{ start: '2026-11-27T17:00:00+08:00', end: null }] } } }),
             build('pending', { semantic: 'not_started', rawStatus: '未开始', timing: { development: { unknown: true, rounds: [] } } }),
+            build('end-only', { semantic: 'delivered', timing: { development: { unknown: true, rounds: [{ start: null, end: '2026-11-26' }] } } }),
             build('unknown-time', { timing: { development: { unknown: true, rounds: [{ start: '2026-11-19', end: null }] } } }),
             build('reopened', { timing: { development: { unknown: false, workingDays: 4.5, rounds: [{ start: '2026-11-19', end: '2026-11-20' }, { start: '2026-11-26', end: null }] } } }),
             build('testing', { typeName: '测试任务', semantic: 'testing', timing: { test: { unknown: false, workingDays: 1, rounds: [{ start: '2026-11-25', end: null }] } } })
@@ -178,8 +186,50 @@ const calendarFixture = {
     await page.goto(origin);
     await page.locator('.action-grid').waitFor();
     assert.equal(await page.locator('#tb-sync').isVisible(), false);
+    assert.equal(await page.locator('#feedback-sync').isVisible(), false);
     assert.equal(await metric(3).innerText(), '2');
     assert.equal(await metric(4).innerText(), '1');
+    assert.deepEqual(await page.locator('.metrics .metric-value').allTextContents(),['1','1','2','2','1']);
+    assert.equal(await page.locator('.action-risk').count(),2);assert.equal(await page.locator('.action-risk[open]').count(),2);
+    assert.equal(await page.locator('.action-risk-owner').count(),2,'same display names must not merge distinct people');
+    assert.equal(await page.locator('.action-risk-owner .action-owner-signals').count(),2,'executor counts stay visible');
+    assert.equal(await page.locator('.action-risk-owner .avatar').count(),0,'executor cards have no avatars');
+    assert.equal(await page.locator('.action-risk-owner .owner-task-link').count(),0,'executor cards do not expand task details');
+    assert.equal(await page.locator('.action-risk-owner .owner-summary strong').count(),0,'executor names are not bold');
+    assert.equal(await page.locator('.action-risk-section').last().locator('.action-risk-owner').first().evaluate(element => getComputedStyle(element).borderTopWidth), '0px', 'executor heading has no separator');
+    assert.equal(await page.locator('.action-risk.high .row-link').first().getAttribute('href'), '#/requirements?version=' + versionIds[0] + '&requirement=requirement-root', 'risk task opens its requirement');
+    assert.doesNotMatch(await page.locator('.action-risk-section').first().innerText(), /按高风险、需关注、正常形成视觉层级/);
+    assert.match(await page.locator('.action-risk.high').innerText(),/接口延期/);
+    assert.match(await page.locator('.action-risk.high').innerText(),/45%/);
+    assert.match(await page.locator('.action-risk.high').innerText(),/80%/);
+    assert.match(await page.locator('.action-risk.high').innerText(),/存在风险/);
+    assert.match(await page.locator('.action-risk.high').innerText(),/2026-11-23 10:00/);
+    assert.deepEqual(await page.locator('.action-risk').first().locator('thead th').allTextContents(),['任务','执行者','TB状态','反馈进度','时间进度','截止时间','风险情况','风险备注','反馈时间']);
+    assert.equal(await page.locator('.action-risk.high').evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(255, 255, 255)');
+    assert.equal(await page.getByRole('region', { name: '已逾期核心专业子单', exact: true }).locator('.row-link').first().getAttribute('href'), '#/requirements?version=' + versionIds[0] + '&requirement=requirement-root');
+    const riskCard = page.locator('.action-main .action-risk-section');
+    const riskTable = riskCard.locator('.action-risk table').first();
+    assert.equal(await riskTable.evaluate(element => getComputedStyle(element).tableLayout), 'fixed');
+    assert.equal(await riskTable.locator('thead th').count(),9);
+    for(const width of [375,768,1440]){
+      await page.setViewportSize({width,height:1000});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,width+'px action risk page has no horizontal overflow');
+      if (width === 375) {
+        assert.equal(await page.locator('.action-risk .table-wrap').first().evaluate(element => element.scrollWidth > element.clientWidth), true, '375px risk table scrolls inside its card');
+        assert.equal(await page.locator('.action-risk .table-wrap').first().evaluate(element => getComputedStyle(element).overflowX), 'auto');
+      }
+      if (width === 1440) {
+        const ratio = await page.locator('.action-grid').evaluate(element => {
+          const main = element.querySelector('.action-main').getBoundingClientRect().width;
+          const side = element.querySelector('.action-side').getBoundingClientRect().width;
+          return main / (main + side);
+        });
+        assert.ok(Math.abs(ratio - .75) < .01, 'action center uses a 75:25 column split');
+      }
+      await page.screenshot({path:path.join(output,'p09-risk-'+width+'.png'),fullPage:true});
+    }
+    await page.locator('.action-risk > summary').first().click();assert.equal(await page.locator('.action-risk[open]').count(),1);
+    await page.locator('.action-risk > summary').first().press('Enter');assert.equal(await page.locator('.action-risk[open]').count(),2);
     await page.screenshot({ path: path.join(output, 'p09-aligned-desktop.png'), fullPage: true });
     await page.selectOption('#version-select', versionIds[0]);
     await page.waitForFunction(() => document.querySelectorAll('.metric-value')[3].textContent === '1');
@@ -203,35 +253,51 @@ const calendarFixture = {
     await page.locator('.version-workspace').waitFor();
     assert.equal(await page.locator('.version-rail-item').count(), 2);
     assert.equal(await page.locator('.version-rail-item.active').innerText(), '浏览器测试版本 1\n1 个核心需求');
-    assert.match(await page.locator('.version-detail-pane').innerText(), /风险需求\s*待接入/);
-    assert.deepEqual(await page.locator('.version-kpis .metric-value').allTextContents(), ['1', '0', '待接入']);
-    const stageAlignments = await page.locator('.version-requirements :is(th, td):nth-child(3), .version-requirements :is(th, td):nth-child(4)').evaluateAll(elements => elements.map(element => getComputedStyle(element).textAlign));
+    assert.match(await page.locator('.version-detail-pane').innerText(), /风险需求\s*2/);
+    assert.deepEqual(await page.locator('.version-kpis .metric-value').allTextContents(), ['1', '0', '2']);
+    const stageAlignments = await page.locator('.version-requirements :is(th, td):nth-child(3), .version-requirements :is(th, td):nth-child(5)').evaluateAll(elements => elements.map(element => getComputedStyle(element).textAlign));
     assert.deepEqual(stageAlignments, ['left', 'left', 'left', 'left', 'left', 'left']);
     assert.match(await page.locator('.version-requirements').innerText(), /0 \/ 2 · 未完成/);
     assert.match(await page.locator('.version-requirements').innerText(), /未完成职能：UI界面、客户端/);
     assert.doesNotMatch(await page.locator('#view').innerText(), /受阻工单|测试阶段：|需求 ID root/);
     assert.match(await page.locator('.version-requirements').innerText(), /Viking-107541/);
+    assert.equal(await page.locator('.version-requirements .section-title').innerText(), '核心需求概况');
+    assert.doesNotMatch(await page.locator('.version-requirements').innerText(), /只展示核心需求；阶段未知/);
+    assert.deepEqual(await page.locator('.version-requirements thead th').allTextContents(), ['核心需求', '负责人', '基础流程', '基础预计完成时间', '全部内容', '全部预计完成时间', '风险']);
+    assert.deepEqual(await page.locator('.version-requirements .stage-planned-completion').allTextContents(), ['2026-12-01（1个未知）', '2026-12-05', '（6个未知）', '（10个未知）']);
+    assert.equal(await page.locator('.version-requirements .table-wrap').evaluate(element => element.scrollWidth > element.clientWidth), false, '1440px overview shows all seven columns');
+    assert.equal(await page.locator('#requirement-switcher').isVisible(), false);
     assert.equal(await page.locator('.version-tasks').evaluate(element => element.open), false);
     const position = await page.locator('.version-detail-layout').evaluate(element => {
       const bounds = selector => element.querySelector(selector).getBoundingClientRect();
-      const tasks = bounds('.version-tasks'), changes = bounds('.version-changes'), requirements = bounds('.version-requirements'), signals = bounds('.version-signal-list');
-      return { alignedRows: Math.abs(tasks.top - changes.top) < 1, alignedColumns: Math.abs(tasks.left - requirements.left) < 1, sideBySide: tasks.right <= changes.left, changesBelowSignals: changes.top > signals.bottom };
+      const tasks = bounds('.version-tasks'), changes = bounds('.version-changes'), requirements = bounds('.version-requirements'), signals = bounds('.version-signal-list'), main = bounds('.version-detail-main'), side = bounds('.version-detail-side');
+      return { alignedRows: Math.abs(tasks.top - changes.top) < 1, alignedColumns: Math.abs(tasks.left - requirements.left) < 1, sideBySide: tasks.right <= changes.left, changesBelowSignals: changes.top > signals.bottom, ratio: main.width / (main.width + side.width) };
     });
-    assert.deepEqual(position, { alignedRows: false, alignedColumns: true, sideBySide: true, changesBelowSignals: true });
+    assert.deepEqual({ ...position, ratio: Math.abs(position.ratio - .75) < .01 }, { alignedRows: false, alignedColumns: true, sideBySide: true, changesBelowSignals: true, ratio: true });
     await page.locator('.version-requirements .version-name').first().click();
     await page.locator('.requirement-overview').waitFor();
-    assert.match(page.url(), /#\/requirements\?version=11111111-1111-1111-1111-111111111111&requirement=root/);
+    assert.match(page.url(), /#\/requirements\?version=11111111-1111-1111-1111-111111111111&requirement=requirement-root/);
     assert.match(await page.locator('.requirement-title').innerText(), /测试核心需求/);
-    assert.equal(await page.locator('.requirement-picker select').count(), 1);
-    await page.locator('.requirement-picker select').selectOption('root-2');
+    assert.equal(await page.locator('.top .requirement-picker select').count(), 1);
+    for (const width of [375, 768, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      const position = await page.evaluate(() => {
+        const version = document.querySelector('#version-select').getBoundingClientRect();
+        const requirement = document.querySelector('.requirement-picker select').getBoundingClientRect();
+        return { sideBySide: requirement.left >= version.right, aligned: Math.abs(requirement.top - version.top) < 1, overflow: document.documentElement.scrollWidth > innerWidth };
+      });
+      assert.deepEqual(position, { sideBySide: true, aligned: true, overflow: false }, width + 'px requirement picker stays beside version picker');
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.locator('.requirement-picker select').selectOption('requirement-root-2');
     await page.locator('.requirement-title').waitFor();
-    assert.match(page.url(), /requirement=root-2/);
+    assert.match(page.url(), /requirement=requirement-root-2/);
     assert.equal(await page.locator('.requirement-title').innerText(), '第二个核心需求');
     await page.goto(origin + '#/versions/' + versionIds[0]);
     await page.locator('.version-detail-pane').waitFor();
     await page.locator('.version-requirement-row').first().locator('td').nth(1).click();
     await page.locator('.requirement-overview').waitFor();
-    assert.match(page.url(), /#\/requirements\?version=11111111-1111-1111-1111-111111111111&requirement=root/);
+    assert.match(page.url(), /#\/requirements\?version=11111111-1111-1111-1111-111111111111&requirement=requirement-root/);
     assert.equal(await page.locator('.requirement-list').count(), 0);
     await page.goto(origin + '#/versions/' + versionIds[0]);
     await page.locator('.version-detail-pane').waitFor();
@@ -329,7 +395,31 @@ const calendarFixture = {
     await page.screenshot({ path: path.join(output, 'p09-version-expanded.png') });
     await page.getByRole('button', { name: '下一页', exact: true }).click();
     await page.waitForFunction(() => location.hash.includes('offset=100') && document.querySelector('.count-line')?.textContent.includes('本页 1 张'));
-    await page.getByRole('region', { name: '任务详情列表', exact: true }).locator('tbody tr').first().click();
+    const versionTaskRow = page.getByRole('region', { name: '任务详情列表', exact: true }).locator('tbody tr').first();
+    await versionTaskRow.scrollIntoViewIfNeeded();
+    const taskScroll = await page.evaluate(() => scrollY);
+    assert.ok(taskScroll > 0, 'scroll regression starts below the page header');
+    await versionTaskRow.click();
+    await page.getByRole('dialog', { name: '任务详情', exact: true }).waitFor();
+    assert.ok(Math.abs(await page.evaluate(() => scrollY) - taskScroll) < 2, 'opening version drawer preserves list scroll');
+    await page.locator('.task-panel .panel-title').click();
+    assert.equal(await page.getByRole('dialog', { name: '任务详情', exact: true }).isVisible(), true, 'inside clicks keep the drawer open');
+    for (const width of [375, 768, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      const drawer = page.getByRole('dialog', { name: '任务详情', exact: true });
+      const bounds = await drawer.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, overflow: element.scrollWidth > element.clientWidth };
+      });
+      assert.ok(bounds.left >= 0 && Math.abs(bounds.right - width) < 1 && !bounds.overflow, width + 'px version task drawer stays on the right');
+      await page.screenshot({ path: path.join(output, 'p09-version-task-drawer-' + width + '.png') });
+    }
+    await page.mouse.click(230, 200);
+    await page.getByRole('dialog', { name: '任务详情', exact: true }).waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !location.hash.includes('task='));
+    assert.doesNotMatch(page.url(), /task=/);
+    assert.equal(await page.locator('.version-tasks').evaluate(element => element.open), true);
+    await versionTaskRow.click();
     await page.locator('.task-panel').waitFor();
     assert.equal(await page.locator('.panel-title').innerText(), '测试任务 100');
     assert.equal(await drawerFact(page.locator('.task-panel'), '来源可用性').innerText(), '本次可读');
@@ -339,6 +429,10 @@ const calendarFixture = {
     assert.equal(await page.locator('.panel-title').innerText(), '测试任务 100');
     assert.match(page.url(), /offset=100&task=task-100/);
     assert.match(await page.locator('.task-panel').innerText(), /Viking-107642/);
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: '任务详情', exact: true }).waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !location.hash.includes('task='));
+    assert.doesNotMatch(page.url(), /task=/);
     assert.equal(await page.locator('.version-tasks').evaluate(element => element.open), true);
     await page.getByRole('link', { name: '需求', exact: true }).click();
     await page.locator('.requirement-overview').waitFor();
@@ -406,7 +500,15 @@ const calendarFixture = {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.screenshot({ path: path.join(output, 'p09-requirement-desktop.png'), fullPage: true });
 
+    assert.equal(await page.locator('.foundation-task-star').count(), 1);
+    assert.equal(await page.locator('.foundation-task-star').evaluate(element => getComputedStyle(element).fontSize), '8px');
+    assert.equal(await page.locator('.timeline-task-title').filter({ has: page.locator('.foundation-task-star') }).locator('b').innerText(), 'ui');
     const timelineTask = page.locator('.requirement-timeline-row').first();
+    await timelineTask.click();
+    await page.getByRole('dialog', { name: '任务详情', exact: true }).waitFor();
+    await page.mouse.click(230, 200);
+    await page.getByRole('dialog', { name: '任务详情', exact: true }).waitFor({ state: 'detached' });
+    assert.equal(await timelineTask.evaluate(element => document.activeElement === element), true);
     await timelineTask.click();
     const taskDrawer = page.getByRole('dialog', { name: '任务详情', exact: true });
     await taskDrawer.waitFor();
@@ -459,8 +561,11 @@ const calendarFixture = {
       await page.unroute('**/api/management/versions/*');
     }
 
-    await page.goto(origin + '/?scenario=actual-timeline#/requirements?version=' + versionIds[0] + '&requirement=root');
+    await page.goto(origin + '/?scenario=actual-timeline#/requirements?version=' + versionIds[0] + '&requirement=requirement-root');
     await page.locator('.requirement-timeline-row').first().waitFor();
+    const endOnly = page.locator('.requirement-timeline-row').filter({ has: page.locator('b', { hasText: /^end-only$/ }) });
+    assert.equal(await endOnly.locator('.gantt-actual-label').innerText(), '实：未知 - 11.26');
+    assert.equal(await endOnly.locator('.requirement-actual-bar').count(), 0, 'missing start never produces a fabricated bar');
     assert.equal(await page.locator('.requirement-day').count(), 10, 'Actual time extends the shared calendar, future actual starts do not');
     assert.equal(await page.locator('.requirement-actual-bar').count(), 4);
     assert.equal(await page.locator('.requirement-actual-bar i').count(), 1);
@@ -522,7 +627,7 @@ const calendarFixture = {
       await drawer.waitFor({ state: 'detached' });
     }
 
-    await page.goto(origin + '/#/requirements?version=' + versionIds[0] + '&requirement=root');
+    await page.goto(origin + '/#/requirements?version=' + versionIds[0] + '&requirement=requirement-root');
     await page.locator('.requirement-timeline-row').first().click();
     await page.getByRole('button', { name: '查看实际时间记录', exact: true }).click();
     await page.locator('.actual-time-dialog .actual-time-history').waitFor();
@@ -552,7 +657,7 @@ const calendarFixture = {
     await page.getByRole('region', { name: '任务详情列表', exact: true }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.screenshot({ path: path.join(output, 'p09-version-mobile-expanded.png') });
-    await page.goto(origin + '/#/requirements?version=' + versionIds[0] + '&requirement=root');
+    await page.goto(origin + '/#/requirements?version=' + versionIds[0] + '&requirement=requirement-root');
     await page.locator('.requirement-overview').waitFor();
     await page.screenshot({ path: path.join(output, 'p09-requirement-mobile.png'), fullPage: true });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -620,7 +725,7 @@ const calendarFixture = {
     await page.route('**/api/me', route => route.fulfill({ json: { id: 'owner', displayName: '测试所有者', role: 'owner', csrf: 'fake-csrf' } }));
     await page.route('**/api/management/versions/*', route => route.fulfill({ json: management(versionIds.indexOf(new URL(route.request().url()).pathname.split('/').at(-1))) }));
     const openActual = async () => {
-      await page.goto(origin + '/#/requirements?version=' + versionIds[0] + '&requirement=root');
+      await page.goto(origin + '/#/requirements?version=' + versionIds[0] + '&requirement=requirement-root');
       await page.locator('.requirement-timeline-row').first().click();
       await page.getByRole('button', { name: '修改实际时间', exact: true }).click();
       await page.locator('.actual-time-dialog .actual-time-history').waitFor();
@@ -742,6 +847,21 @@ const calendarFixture = {
       syncCalls.push(new URL(route.request().url()).pathname.split('/').at(-2));
       await route.fulfill({ json: { status: 'succeeded', importedCount: 6, issueCount: 0 } });
     });
+    const feedbackCalls = [];
+    let feedbackMode = 'success';
+    await page.route('**/api/feedback/versions/*', route => route.fulfill({ json: { sources: feedbackMode === 'no-source' ? [] : [{ id: 'enabled-source', enabled: true }, { id: 'disabled-source', enabled: false }] } }));
+    await page.route('**/api/feedback/read', async route => {
+      assert.equal(route.request().method(), 'POST');
+      assert.equal(route.request().headers()['x-csrf-token'], 'fake-csrf');
+      const input = route.request().postDataJSON();
+      assert.deepEqual(input.sourceIds, ['enabled-source']);
+      assert.equal(input.reason, '顶部按钮手动获取最新反馈并核对当前 TB 事实');
+      feedbackCalls.push(input);
+      await wait(100);
+      const failed = feedbackMode === 'failed' || (feedbackMode === 'partial' && input.versionId === versionIds[1]);
+      if (failed) expectedHttpFailures.set(route.request().url(), 503);
+      await route.fulfill(failed ? { status: 503, json: { error: '测试反馈来源读取失败；未导入本轮记录' } } : { json: { readCount: 3 } });
+    });
     let ownerReads = 0;
     await page.route('**/api/management/versions/*', async route => {
       ownerReads++;
@@ -786,6 +906,45 @@ const calendarFixture = {
     await page.waitForFunction(() => !document.querySelector('#tb-sync').disabled);
     assert.deepEqual(syncCalls, [...versionIds, versionIds[0]]);
     assert.match(await page.locator('#message').innerText(), /同步 6 张工单/);
+    assert.equal(await page.locator('#feedback-sync').isVisible(), true);
+    assert.equal(await page.locator('#tb-sync + #feedback-sync').count(), 1);
+    await page.getByRole('button', { name: '获取最新反馈', exact: true }).click();
+    assert.equal(await page.locator('#tb-sync').isDisabled(), true);
+    await page.waitForFunction(() => !document.querySelector('#feedback-sync').disabled);
+    assert.deepEqual(feedbackCalls.map(c=>c.versionId), [versionIds[0]]);
+    assert.match(await page.locator('#message').innerText(), /已获取最新反馈：1\/1 个版本完成/);
+    await page.selectOption('#version-select', '');
+    await page.getByRole('button', { name: '获取最新反馈', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('#feedback-sync').disabled);
+    assert.deepEqual(feedbackCalls.map(c=>c.versionId), [versionIds[0],...versionIds]);
+    assert.match(await page.locator('#message').innerText(), /2\/2 个版本完成/);
+    feedbackMode = 'partial';
+    await page.getByRole('button', { name: '获取最新反馈', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('#feedback-sync').disabled);
+    assert.match(await page.locator('#message').innerText(), /未全部完成：1\/2 个版本完成/);
+    assert.match(await page.locator('#message').innerText(), /测试反馈来源读取失败/);
+    await page.selectOption('#version-select', versionIds[0]);
+    feedbackMode = 'no-source';
+    const beforeMissing = feedbackCalls.length;
+    await page.getByRole('button', { name: '获取最新反馈', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('#feedback-sync').disabled);
+    assert.equal(feedbackCalls.length,beforeMissing);
+    assert.match(await page.locator('#message').innerText(), /未配置可用反馈来源/);
+    feedbackMode = 'success';
+    for (const width of [375,768,1440]) {
+      await page.setViewportSize({width,height:1000});
+      for (const hash of ['#/action','#/versions/'+versionIds[0],'#/requirements?version='+versionIds[0]+'&requirement=requirement-root']) {
+        await page.goto(origin+hash); await page.locator(hash.startsWith('#/action')?'.action-grid':hash.startsWith('#/versions')?'.version-workspace':'.requirement-overview').waitFor();
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,width+'px feedback toolbar '+hash);
+        assert.equal(await page.locator('#tb-sync').isDisabled(),false);
+        assert.equal(await page.locator('#feedback-sync').isDisabled(),false);
+        const buttons=await page.locator('#source-sync-controls').evaluate(element=>[...element.querySelectorAll('button')].map(button=>({top:button.getBoundingClientRect().top,left:button.getBoundingClientRect().left,right:button.getBoundingClientRect().right})));
+        assert.ok(Math.abs(buttons[0].top-buttons[1].top)<1,width+'px refresh buttons stay on the same row');
+        assert.ok(buttons[0].right<=buttons[1].left,width+'px refresh buttons do not overlap');
+      }
+      await page.screenshot({path:path.join(output,'p09-feedback-toolbar-'+width+'.png'),fullPage:true});
+    }
+
     await page.getByRole('link', { name: '配置库', exact: true }).click();
     await page.locator('.config-layout').waitFor();
     assert.equal(await page.locator('.version-scope-panel').count(), 1);
@@ -805,6 +964,11 @@ const calendarFixture = {
     assert.equal(await page.locator('.cal-legend').getByText('节假日', { exact: true }).count(), 1);
     assert.equal(await page.locator('.cal-legend').getByText('补班', { exact: true }).count(), 1);
     assert.equal(await page.locator('.cal-layout').evaluate(node => node.scrollWidth > node.clientWidth + 1), false);
+    const calendarTitleBefore = await page.locator('.cal-calendar-head h3').innerText();
+    await page.getByRole('button', { name: '下月 ›', exact: true }).click();
+    const calendarTitleAfter = await page.locator('.cal-calendar-head h3').innerText();
+    assert.notEqual(calendarTitleAfter, calendarTitleBefore, 'calendar month title changes');
+    assert.equal(await page.locator('.cal-aside .table-wrap').count(), 1, 'special dates list rerenders with month');
     await page.getByRole('button', { name: '编辑日期', exact: true }).click();
     const calendarTypes = await page.locator('#mg-calendar-working option').allTextContents();
     assert.ok(calendarTypes.includes('节假日'));
@@ -1012,7 +1176,108 @@ const calendarFixture = {
     await page.getByRole('link', { name: /^异常与审计/ }).click();
     await page.getByRole('region', { name: '最近系统审计', exact: true }).waitFor();
     assert.match(await page.locator('#view').innerText(), /隔离验证/);
+    const anomalyTable = page.getByRole('region', { name: '当前异常工单', exact: true });
+    assert.deepEqual(await anomalyTable.locator('thead th').allTextContents(), ['工单编号', '工单 / 版本', '问题与影响', '处理入口']);
+    assert.equal(await anomalyTable.locator('tbody tr').first().locator('td').first().innerText(), 'Viking-107541');
+    assert.match(await anomalyTable.locator('tbody tr').first().locator('td').first().getByRole('link').getAttribute('href'), /task=root/);
+    const anomalyUrl = page.url();
+    const anomalyRow = anomalyTable.locator('tbody tr').first();
+    for (const index of [0, 1, 3]) {
+      const trigger = anomalyRow.locator('td').nth(index).getByRole('link').first();
+      await trigger.click();
+      const drawer = page.getByRole('dialog', { name: '任务详情', exact: true });
+      await drawer.waitFor();
+      assert.match(await drawer.innerText(), /Viking-107541/);
+      assert.equal(page.url(), anomalyUrl, 'anomaly task opens without navigation');
+      for (const width of [375, 768, 1440]) {
+        await page.setViewportSize({ width, height: 1000 });
+        const bounds = await drawer.evaluate(element => {
+          const rect = element.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, overflow: element.scrollWidth > element.clientWidth };
+        });
+        assert.ok(bounds.left >= 0 && Math.abs(bounds.right - width) < 1 && !bounds.overflow, width + 'px anomaly drawer stays on the right');
+      }
+      await drawer.locator('.panel-title').click();
+      assert.equal(await drawer.isVisible(), true);
+      if (index === 0) await page.mouse.click(230, 200);
+      else if (index === 1) await page.keyboard.press('Escape');
+      else await drawer.getByRole('button', { name: '关闭', exact: true }).click();
+      await drawer.waitFor({ state: 'detached' });
+      assert.equal(page.url(), anomalyUrl);
+      assert.equal(await trigger.evaluate(element => element === document.activeElement), true, 'closing restores focus');
+    }
     await page.screenshot({ path: path.join(output, 'p09-audit.png'), fullPage: true });
+    let deletionState = 'missing', deletionFailure = true;
+    const deletionWrites = [];
+    await page.route('**/api/management/versions/*', async route => {
+      const index = versionIds.indexOf(new URL(route.request().url()).pathname.split('/').at(-1));
+      const data = management(index);
+      data.requirements = [];
+      data.items = index || deletionState === 'confirmed' ? [] : [{ ...fact('missing-task', 'standalone', null, null), id: 'manual-item', key: '107055', title: '人工删除浏览器验证', sourcePresence: deletionState === 'missing' ? 'missing_unknown' : 'current', issues: deletionState === 'missing' ? ['来源缺失，原因不明'] : deletionState === 'review' ? ['曾人工确认删除，来源已重新可读，请复核'] : [], manualDeletion: deletionState === 'review' ? { state: 'review', reason: '已人工核对删除' } : null }];
+      await route.fulfill({ json: data });
+    });
+    await page.route('**/api/management/versions/*/items/*/deletion-review', async route => {
+      assert.equal(route.request().method(), 'POST');
+      assert.equal(route.request().headers()['x-csrf-token'], 'fake-csrf');
+      const input = route.request().postDataJSON(); deletionWrites.push(input);
+      if (deletionFailure) {
+        expectedHttpFailures.set(route.request().url(), 409);
+        await route.fulfill({ status: 409, json: { error: '测试：来源状态已变化，请核对' } });
+      } else {
+        deletionState = input.action === 'confirm' ? 'confirmed' : 'restored';
+        await route.fulfill({ json: { saved: true } });
+      }
+    });
+    await page.reload();
+    const manualDelete = page.getByRole('button', { name: '删除', exact: true });
+    await manualDelete.waitFor();
+    for (const width of [375, 768, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      const position = await manualDelete.evaluate(button => {
+        const view = button.closest('td').querySelector('a').getBoundingClientRect(), bounds = button.getBoundingClientRect();
+        const viewLink = button.closest('td').querySelector('a');
+        const range = document.createRange(); range.selectNodeContents(viewLink);
+        return { below: bounds.top >= view.bottom, aligned: Math.abs(bounds.left - view.left) < 1, size: getComputedStyle(button).fontSize, viewLines: range.getClientRects().length };
+      });
+      assert.deepEqual(position, { below: true, aligned: true, size: '11px', viewLines: 1 }, width + 'px task link stays on one line with delete below');
+    }
+    await manualDelete.click();
+    let deletionDialog = page.getByRole('dialog', { name: '人工确认删除', exact: true });
+    for (const width of [375, 768, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      assert.equal(await deletionDialog.evaluate(element => element.scrollWidth > element.clientWidth), false);
+    }
+    await deletionDialog.getByRole('button', { name: '取消', exact: true }).click();
+    assert.equal(deletionWrites.length, 0, 'cancel cannot confirm deletion');
+    await manualDelete.click();
+    deletionDialog = page.getByRole('dialog', { name: '人工确认删除', exact: true });
+    await deletionDialog.getByRole('button', { name: '确认已删除', exact: true }).click();
+    assert.equal(deletionWrites.length, 0, 'reason and checkbox required');
+    await deletionDialog.getByLabel('确认原因', { exact: true }).fill('已人工核对删除');
+    await deletionDialog.getByRole('checkbox').check();
+    await deletionDialog.getByRole('button', { name: '确认已删除', exact: true }).click();
+    await deletionDialog.getByRole('alert').waitFor();
+    assert.match(await deletionDialog.getByRole('alert').innerText(), /来源状态已变化/);
+    assert.equal(await deletionDialog.getByLabel('确认原因', { exact: true }).inputValue(), '已人工核对删除');
+    deletionFailure = false;
+    await deletionDialog.getByRole('button', { name: '确认已删除', exact: true }).click();
+    await deletionDialog.waitFor({ state: 'detached' });
+    await page.getByRole('region', { name: '当前异常工单', exact: true }).waitFor();
+    await page.waitForFunction(() => !document.querySelector('#view').textContent.includes('人工删除浏览器验证'));
+    assert.deepEqual(deletionWrites.at(-1), { action: 'confirm', reason: '已人工核对删除', confirmed: true });
+    deletionState = 'review'; await page.reload();
+    await page.getByRole('button', { name: '确认恢复跟踪', exact: true }).click();
+    const restoreDialog = page.getByRole('dialog', { name: '确认恢复跟踪', exact: true });
+    await restoreDialog.getByLabel('确认原因', { exact: true }).fill('已核对来源，恢复跟踪');
+    await restoreDialog.getByRole('checkbox').check();
+    await restoreDialog.getByRole('button', { name: '确认恢复', exact: true }).click();
+    await restoreDialog.waitFor({ state: 'detached' });
+    assert.equal(deletionWrites.at(-1).action, 'restore');
+    deletionState = 'missing';
+    await page.route('**/api/me', route => route.fulfill({ json: { id: 'viewer', displayName: '查看者', role: 'viewer', csrf: 'fake-csrf' } }));
+    await page.reload();
+    await page.getByRole('region', { name: '当前异常工单', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: '删除', exact: true }).count(), 0, 'viewer has no deletion entry');
     assert.deepEqual(errors, []);
     for (const message of consoleErrors) {
       const expectedStatus = expectedHttpFailures.get(message.url);

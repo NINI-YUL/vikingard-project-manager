@@ -29,6 +29,8 @@ const state = {
   expandedTasks: new Set(),
   actionTab: 'delivery',
   versionRailCollapsed: false,
+  versionTaskContext: null,
+  taskDrawer: null,
   routeRevision: 0
 };
 
@@ -105,6 +107,31 @@ function formatDate(value) {
   }).format(date);
 }
 
+function formatRiskDay(value) {
+  if (!value) return '/';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '/';
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(date);
+}
+
+function formatRiskDateTime(value) {
+  if (!value) return '/';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '/';
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(date);
+  const get = name => parts.find(part => part.type === name)?.value || '';
+  return get('year') + '-' + get('month') + '-' + get('day') + ' ' + get('hour') + ':' + get('minute');
+}
+
+function riskNoteValues(note) {
+  const values = { '风险原因': '/', '预估延期时间': '/', '所需协助': '/' };
+  for (const line of String(note || '').split(/\r?\n/)) {
+    const index = line.indexOf('：');
+    if (index > 0 && Object.hasOwn(values, line.slice(0, index))) values[line.slice(0, index)] = line.slice(index + 1).trim() || '/';
+  }
+  return '原因：' + values['风险原因'] + '\n延期时间：' + values['预估延期时间'] + '\n协助：' + values['所需协助'];
+}
+
 function formatDay(value) {
   if (!value) return '日期未配置';
   const date = new Date(value);
@@ -141,6 +168,7 @@ export function actualTimelineSpan(item, todayKey = dayKey(new Date()), now = ne
   const timing = item.typeName?.includes('测试') ? item.timing?.test : item.timing?.development;
   const rounds = Array.isArray(timing?.rounds) ? timing.rounds : [];
   if (!rounds.length) return { state: item.semantic === 'not_started' ? 'not_started' : 'unknown' };
+  if (rounds.every(round => !round.start) && dayKey(rounds.at(-1).end)) return { state: 'unknown', end: rounds.at(-1).end };
   if ((timing.unknown && !timing.dateCorrected) || !todayKey) return { state: 'unknown' };
   for (const round of rounds) {
     const start = dayKey(round?.start), end = dayKey(round?.end);
@@ -166,12 +194,25 @@ function timelineEstimateText(item) {
   return '估：' + start + ' - ' + end + (item.planWorkingDays === null || item.planWorkingDays === undefined ? '' : ' · ' + item.planWorkingDays + '个工作日');
 }
 
+function timelineStatusText(item) {
+  const status = item.rawStatus || '状态未知';
+  if (['delivered', 'non_delivery'].includes(item.semantic)) return status;
+  const feedback = item.risk?.feedback;
+  if (!feedback || feedback.progressPercent == null || !feedback.situation || !feedback.submittedAt) return status;
+  return status + '·' + feedback.progressPercent + '%·' + feedback.situation + '（' + formatRiskDateTime(feedback.submittedAt) + '）';
+}
+
 export function timelineActualText(actual) {
   if (actual.state === 'not_started') return '实：未开始';
-  if (actual.state === 'unknown') return '实：实际时间不可判断';
+  if (actual.state === 'unknown') return actual.end ? '实：未知 - ' + timelineShortDay(actual.end) : '实：实际时间不可判断';
   const end = actual.ended ? timelineShortDay(actual.end) : '';
   const suffix = actual.completed ? (actual.workingDays !== null && actual.workingDays !== undefined ? '已完成 ' + actual.workingDays + ' 个工作日' : actual.durationUnverified ? '已完成' : '已完成 · 工作日未知') : actual.ended ? '实际已结束，状态未完成' : actual.terminal ? '结束时间缺失' : actual.durationUnverified ? '进行中' : actual.workingDays === null || actual.workingDays === undefined ? '进行中 · 历时未知' : '已进行 ' + actual.workingDays + ' 工作日';
   return '实：' + timelineShortDay(actual.start) + ' - ' + end + ' · ' + suffix + (actual.durationUnverified ? ' · 历时待核实' : '');
+}
+
+export function stagePlannedCompletionText(stage) {
+  const { latestDate = null, unknownCount = 0 } = stage?.plannedCompletion ?? {};
+  return (latestDate || '') + (unknownCount ? '（' + unknownCount + '个未知）' : '') || '/';
 }
 
 export function sortTimelineItems(items) {
@@ -354,14 +395,48 @@ export function scopeActionContexts(contexts, versionId, functions = [], dataTab
   }));
 }
 
+export function actionRiskSummary(facts) {
+  const groups=new Map(),owners=new Map();
+  const ownerKey=item=>item.executorPersonId||item.version.id+'/'+(item.executorSourceId||item.sourceTaskId);
+  const riskItems=facts.filter(item=>['high','watch'].includes(item.risk?.level));
+  for(const item of facts){
+    const key=item.version.id+'/'+item.parentSourceTaskId;
+    if(!groups.has(key))groups.set(key,{version:item.version,sourceTaskId:item.parentSourceTaskId,title:item.requirementTitle,items:[],level:'unknown'});
+    groups.get(key).items.push(item);
+  }
+  for(const group of groups.values())group.level=group.items.some(i=>i.risk?.level==='high')?'high':group.items.some(i=>i.risk?.level==='watch')?'watch':group.items.some(i=>!i.risk||i.risk.level==='unknown')?'unknown':'normal';
+  for(const item of riskItems){
+    const key=ownerKey(item);
+    if(!owners.has(key))owners.set(key,{name:item.executorName||'执行者身份待核对',items:[],all:[]});
+    owners.get(key).items.push(item);
+  }
+  for(const item of facts)owners.get(ownerKey(item))?.all.push(item);
+  return {groups:[...groups.values()],owners:[...owners.values()],riskItems,unknown:facts.filter(i=>!i.risk||i.risk.level==='unknown').length};
+}
+
+function riskPill(risk) {
+  const styles={high:['red','高风险'],watch:['amber','需关注'],normal:['green','正常'],unknown:['','未知']};
+  const [tone,label]=styles[risk?.level]||styles.unknown;
+  return node('span','pill '+tone,label);
+}
+
+function feedbackSummary(item) {
+  const risk=item.risk,feedback=risk?.feedback;
+  if(!feedback)return risk?.reason||'尚无有效反馈';
+  const plan=risk.plannedProgressPercent;
+  return '反馈 '+feedback.progressPercent+'% · 提交 '+formatDate(feedback.submittedAt)+(plan==null?' · 计划进度不可计算':' · 提交时计划 '+Number(plan.toFixed(1))+'% · 落后 '+Number(risk.lagPercentagePoints.toFixed(1))+' 个百分点');
+}
+
 export function syncTargetVersions(versions, selectedVersionId = '') {
   return selectedVersionId ? versions.filter(version => version.id === selectedVersionId) : versions;
 }
 
 async function syncLatestTb() {
   const control = $('tb-sync');
+  if (control.disabled) return;
   const originalText = control.textContent;
   control.disabled = true;
+  $('feedback-sync').disabled = true;
   control.textContent = '正在获取…';
   clearMessage();
   try {
@@ -369,17 +444,17 @@ async function syncLatestTb() {
     const targets = syncTargetVersions(versions, $('version-select').value);
     if (!targets.length) throw new ApiError(404, '没有可同步的活跃版本。');
     const results = [];
-    for (const version of targets) {
-      try {
-        const result = await api('/api/versions/' + version.id + '/sync', {
-          method: 'POST',
-          body: { reason: '顶部按钮手动获取最新 TB 工单状态' }
-        });
-        results.push({ version, result });
-      } catch (error) {
-        results.push({ version, error });
-        if ([401, 403, 503].includes(error.status)) break;
-      }
+    const concurrency = 2;
+    for (let index = 0; index < targets.length; index += concurrency) {
+      const batch = targets.slice(index, index + concurrency);
+      const settled = await Promise.all(batch.map(async version => {
+        try {
+          const result = await api('/api/versions/' + version.id + '/sync', { method: 'POST', body: { reason: '顶部按钮手动获取最新 TB 工单状态' } });
+          return { version, result };
+        } catch (error) { return { version, error }; }
+      }));
+      results.push(...settled);
+      if (settled.some(item => [401, 403, 503].includes(item.error?.status))) break;
     }
     state.versions = null;
     state.management.clear();
@@ -399,7 +474,54 @@ async function syncLatestTb() {
     if (error.status !== 401) showMessage('获取最新 TB 失败：' + error.message, 'error');
   } finally {
     control.disabled = false;
+    $('feedback-sync').disabled = false;
     control.textContent = originalText;
+  }
+}
+
+async function syncLatestFeedback() {
+  const control = $('feedback-sync');
+  if (control.disabled) return;
+  control.disabled = true;
+  $('tb-sync').disabled = true;
+  control.textContent = '正在获取反馈…';
+  clearMessage();
+  try {
+    const targets = syncTargetVersions(await loadVersions(), $('version-select').value);
+    if (!targets.length) throw new ApiError(404, '没有可读取反馈的活跃版本。');
+    const results = [];
+    for (const version of targets) {
+      let readCount = 0;
+      try {
+        const overview = await api('/api/feedback/versions/' + version.id);
+        const sources = (overview.sources ?? []).filter(source => source.enabled);
+        if (!sources.length) throw new ApiError(409, '未配置可用反馈来源，请在功能验收核对反馈来源。');
+        const result = await api('/api/feedback/read', {
+          method: 'POST',
+          body: { sourceIds: sources.map(source => source.id), versionId: version.id, reason: '顶部按钮手动获取最新反馈并核对当前 TB 事实' }
+        });
+        readCount += result.readCount;
+        results.push({ version, readCount });
+      } catch (error) {
+        results.push({ version, readCount, error });
+        if ([401, 403].includes(error.status)) break;
+      }
+    }
+    state.versions = null;
+    state.management.clear();
+    state.tasks.clear();
+    await route();
+    const succeeded = results.filter(item => !item.error);
+    const errors = results.filter(item => item.error).map(item => item.version.displayName + '：' + item.error.message);
+    const unfinished = targets.length - succeeded.length;
+    const counts = succeeded.map(item => item.version.displayName + '读取 ' + item.readCount + ' 条来源记录').join('；');
+    showMessage((unfinished ? '获取最新反馈未全部完成：' : '已获取最新反馈：') + succeeded.length + '/' + targets.length + ' 个版本完成。' + counts + (errors.length ? '。' + errors.join('；') : '') + '。记录包含已有提交；有效性校验和风险复核仍按现有规则执行。', unfinished ? 'error' : 'success');
+  } catch (error) {
+    if (error.status !== 401) showMessage('获取最新反馈失败：' + error.message, 'error');
+  } finally {
+    control.disabled = false;
+    $('tb-sync').disabled = false;
+    control.textContent = '获取最新反馈';
   }
 }
 
@@ -507,9 +629,22 @@ function syncVersionSelect(route) {
 
 async function route() {
   if (!state.actor) return;
-  const revision = ++state.routeRevision;
-  clearMessage();
   const current = parseHash(location.hash);
+  const taskContext = state.versionTaskContext;
+  if (current.name === 'versionDetail' && taskContext && current.versionId === taskContext.version.id && current.offset === taskContext.current.offset && current.taskId !== taskContext.current.taskId) {
+    taskContext.current = current;
+    state.taskDrawer?.remove();
+    state.taskDrawer = null;
+    if (current.taskId) openVersionTaskDrawer(taskContext);
+    return;
+  }
+  state.taskDrawer?.remove();
+  state.taskDrawer = null;
+  state.versionTaskContext = null;
+  const revision = ++state.routeRevision;
+  $('requirement-switcher').replaceChildren();
+  $('requirement-switcher').hidden = true;
+  clearMessage();
   if (!location.hash) history.replaceState(null, '', '#/action');
   document.body.classList.toggle('version-page', ['versions', 'versionDetail'].includes(current.name));
   document.body.classList.toggle('requirement-page', current.name === 'requirements');
@@ -529,8 +664,15 @@ async function route() {
   }
   if (!state.actor || revision !== state.routeRevision) return;
   view.replaceChildren(...content.childNodes);
+  const requirementPicker = view.querySelector('.requirement-picker');
+  if (requirementPicker) {
+    $('requirement-switcher').append(requirementPicker);
+    $('requirement-switcher').hidden = false;
+  }
   view.focus({ preventScroll: true });
   window.scrollTo({ top: 0, behavior: 'auto' });
+  state.versionTaskContext = content.versionTaskContext ?? null;
+  if (state.versionTaskContext?.current.taskId) openVersionTaskDrawer(state.versionTaskContext);
 }
 
 async function renderRoute(current, view, revision) {
@@ -671,14 +813,19 @@ async function renderAction(current, view) {
   }
 
   const failed = contexts.filter(context => context.error).length;
-  const facts = contexts.flatMap(context => (context.management?.items ?? []).map(item => ({ ...item, version: context.version })));
+  const facts = contexts.flatMap(context => {
+    const fullManagement = allContexts.find(candidate => candidate.version.id === context.version.id)?.management ?? context.management;
+    const requirementIds = new Map((fullManagement?.requirements ?? []).flatMap(requirement => { const root = (fullManagement.items ?? []).find(item => item.id === requirement.id); return [[requirement.id, requirement.id], ...(root?.sourceTaskId ? [[root.sourceTaskId, requirement.id]] : [])]; }));
+    return (context.management?.items ?? []).map(item => ({ ...item, requirementId: requirementIds.get(item.parentSourceTaskId), version: context.version }));
+  });
+  const riskSummary = actionRiskSummary(facts);
   const overdue = facts.filter(item => item.due?.overdue);
   const dueSoon = facts.filter(item => item.due?.dueSoon);
   const scope = node('div', 'scope');
   scope.append(node('span', null, '当前范围：' + contexts.length + ' 个活跃版本'));
   const guide = node('details', 'scope-guide');
   guide.append(node('summary', null, '统计口径与说明'), node('p', null,
-    '仅统计核心需求下的核心专业子单。三日内按公司工作日历计算；缺少计划时间或状态映射的工单无法判断到期。职能筛选不影响数据待处理。风险反馈尚未接入，不把缺失数据填成正常。'));
+    '仅统计核心需求下的核心专业子单。三日内按公司工作日历计算；缺少计划时间或状态映射的工单无法判断到期。职能筛选不影响数据待处理。有效反馈“存在风险”为高风险；反馈比提交时的计划进度落后至少20个百分点为需关注。不把缺失数据填成正常，不按采集节点自动判断未反馈。'));
   scope.append(node('span', 'note', '仅统计核心需求下的核心专业子单'), guide);
   wrap.append(scope);
   if (failed) wrap.append(errorCard(failed + ' 个版本读取失败。以下仅列出读取成功的工单，总数未知。', () => route()));
@@ -687,9 +834,9 @@ async function renderAction(current, view) {
 
   const metrics = node('div', 'metrics');
   metrics.append(
-    metricCard('高风险需求', '待接入', '风险等级尚未接入', 'red'),
-    metricCard('需关注需求', '待接入', '风险等级尚未接入', 'amber'),
-    metricCard('风险工单', '待接入', '反馈风险尚未接入', 'blue'),
+    metricCard('高风险需求', failed ? '未知' : riskSummary.groups.filter(g=>g.level==='high').length, '按需求内最高已知风险统计'+(riskSummary.unknown?'；另有 '+riskSummary.unknown+' 张工单风险未知':''), 'red'),
+    metricCard('需关注需求', failed ? '未知' : riskSummary.groups.filter(g=>g.level==='watch').length, '不重复计入高风险需求；进度差额至少20个百分点', 'amber'),
+    metricCard('风险工单', failed ? '未知' : riskSummary.riskItems.length, '已知高风险与需关注核心专业子单'+(riskSummary.unknown?'；另有 '+riskSummary.unknown+' 张未知':''), 'blue'),
     metricCard('已逾期工单', failed || unknownDue ? '未知' : overdue.length, unknownDue ? '已知逾期 ' + overdue.length + ' 张；另 ' + unknownDue + ' 张到期未知' : '按已知计划与当前状态判断', 'red'),
     metricCard('三日内到期', failed || unknownDue ? '未知' : dueSoon.length, unknownDue ? '已知三日内到期 ' + dueSoon.length + ' 张；另 ' + unknownDue + ' 张到期未知' : '按公司工作日历计算', 'blue')
   );
@@ -706,15 +853,40 @@ async function renderAction(current, view) {
     card.append(head);
     return card;
   }
-  const risk = section('风险关注');
-  risk.append(emptyCard('风险等级与反馈风险尚未接入，暂不能判断高风险或需关注需求。'));
+  const risk = section('风险关注');risk.classList.add('action-risk-section');
+  const riskGroups=riskSummary.groups.filter(g=>['high','watch'].includes(g.level));
+  const riskHead=risk.firstElementChild,copy=node('div','risk-head-copy');
+  copy.append(node('h2','section-title','风险关注'));
+  riskHead.replaceChildren(copy,node('span','pill red risk-section-count',failed?'总数未知':riskGroups.length+' 个需求 · '+riskSummary.riskItems.length+' 张工单'));
+  if(riskSummary.unknown)risk.append(node('p','note',riskSummary.unknown+' 张核心专业子单风险未知，保留有效反馈与提交时间；暂不自动判断本轮未反馈。'));
+  for(const group of riskGroups){
+    const detail=node('details','action-risk '+(group.level==='high'?'high':''));detail.open=true;
+    const summary=node('summary'),title=node('div','risk-group-title');title.append(riskPill(group),node('strong',null,group.title||'所属需求待核对'));
+    summary.append(title,node('div','risk-meta',group.version.displayName));detail.append(summary);
+    const rows=group.items.filter(i=>['high','watch'].includes(i.risk?.level)).map(item=>{
+      const feedback=item.risk.feedback||{};
+      const row=node('tr'),identity=node('td');identity.append(link(item.title,item.requirementId?requirementsHash(item.version.id,item.requirementId):taskHash(item.version.id,0,item.sourceTaskId),'row-link'),riskPill(item.risk));
+      row.append(identity,
+        node('td',null,item.executorName||'身份待核对'),
+        node('td',null,item.rawStatus||'状态未知'),
+        node('td',null,feedback.progressPercent==null?'/':feedback.progressPercent+'%'),
+        node('td',null,item.timeProgressPercent==null?'／':Number(item.timeProgressPercent.toFixed(1))+'%'),
+        node('td',null,formatRiskDay(item.plannedDueAt)),
+        node('td',null,feedback.situation||'/'),
+        node('td','risk-feedback-note',riskNoteValues(feedback.note)),
+        node('td',null,formatRiskDateTime(feedback.submittedAt)));
+      return row;
+    });
+    detail.append(buildTable('风险核心专业子单',['任务','执行者','TB状态','反馈进度','时间进度','截止时间','风险情况','风险备注','反馈时间'],rows,''));risk.append(detail);
+  }
+  if(!riskSummary.riskItems.length)risk.append(emptyCard(failed?'风险信息读取不完整，不能判断为零。':riskSummary.unknown?'已知范围暂无风险工单，其余工单风险未知。':'当前范围暂无已知高风险或需关注工单。'));
   main.append(risk);
 
   const overdueCard = section('已逾期工单', failed ? '总数未知' : overdue.length + ' 张工单');
   const rows = overdue.map(item => {
     const row = node('tr');
     const identity = node('td');
-    identity.append(link(item.title, taskHash(item.version.id, 0, item.sourceTaskId), 'row-link'),
+    identity.append(link(item.title, requirementsHash(item.version.id, item.requirementId), 'row-link'),
       node('div', 'cell-note', (item.requirementTitle || '所属需求待核对') + ' · ' + item.version.displayName));
     const days = node('td');
     days.append(node('span', 'overdue-days', '逾期 ' + item.due.workingDays + ' 日'));
@@ -749,8 +921,14 @@ async function renderAction(current, view) {
   }
   if (!dueSoon.length) timeline.append(emptyCard(failed ? '到期信息读取不完整。' : unknownDue ? '可判断的工单中暂无三日内到期，其余工单到期未知。' : '当前范围暂无三日内到期核心专业子单。'));
   dueCard.append(timeline);
-  const executors = section('风险工单执行人');
-  executors.append(emptyCard('风险工单尚未接入，执行人汇总待完成。'));
+  const executors = section('风险工单执行人');executors.classList.add('action-risk-section');
+  for(const owner of riskSummary.owners){
+    const card=node('div','action-risk-owner'),head=node('div','owner-summary');
+    head.append(node('span',null,owner.name));
+    const signals=node('div','action-owner-signals');for(const [label,count,tone] of [['风险',owner.items.length,'amber'],['逾期',owner.all.filter(i=>i.due?.overdue).length,'red'],['三日内',owner.all.filter(i=>i.due?.dueSoon).length,'blue']])signals.append(node('span','pill '+tone,count+' '+label));
+    card.append(head,signals);executors.append(card);
+  }
+  if(!riskSummary.owners.length)executors.append(emptyCard(failed?'执行人风险信息读取不完整。':'当前已知范围没有风险工单执行人。'));
   side.append(dueCard, executors);
   grid.append(main, side);
   wrap.append(grid);
@@ -843,14 +1021,14 @@ async function renderVersionDetail(current, view) {
     metrics.append(
       metricCard('核心需求', progress.coreRequirementCount, '基础流程 ' + foundation.text + ' · ' + foundation.detail),
       metricCard('优化需求', progress.optimization.total, opt.text + ' · ' + opt.detail),
-      metricCard('风险需求', '待接入', '风险需求聚合将在 P09 后续阶段接入', 'muted')
+      metricCard('风险需求', management.requirements.filter(r=>['high','watch'].includes(r.risk?.level)).length, '按核心需求内最高已知风险汇总；未知 '+management.requirements.filter(r=>!r.risk||r.risk.level==='unknown'||r.risk.unknown>0).length+' 项', 'amber')
     );
     detailPane.append(metrics);
 
     const reqCard = node('div', 'card version-requirements');
     const reqHead = node('div', 'section-head');
     const reqTitles = node('div');
-    reqTitles.append(node('div', 'section-title', '核心需求进展与风险'), node('div', 'note', '只展示核心需求；阶段未知保留为不可计算，不以零代替'));
+    reqTitles.append(node('div', 'section-title', '核心需求概况'));
     const reqActions = node('div', 'section-actions');
     reqActions.append(link('查看需求页', requirementsHash(version.id), 'button small'));
     reqHead.append(reqTitles, reqActions);
@@ -871,18 +1049,19 @@ async function renderVersionDetail(current, view) {
       const foundationCell = node('td');
       foundationCell.append(node('span', 'pill ' + foundationStage.cls, foundationStage.text));
       appendStageDetails(foundationCell, requirement.stages.foundation);
-      row.append(foundationCell);
+      row.append(foundationCell, node('td', 'stage-planned-completion', stagePlannedCompletionText(requirement.stages.foundation)));
       const detailStage = requirementStage(requirement.stages.detail);
       const detailCell = node('td');
       detailCell.append(node('span', 'pill ' + detailStage.cls, detailStage.text));
       appendStageDetails(detailCell, requirement.stages.detail);
-      row.append(detailCell);
+      row.append(detailCell, node('td', 'stage-planned-completion', stagePlannedCompletionText(requirement.stages.detail)));
       const riskCell = node('td');
-      riskCell.append(node('span', 'pill', '待接入'));
+      riskCell.append(riskPill(requirement.risk));
+      if(requirement.risk?.unknown)riskCell.append(node('div','cell-note',requirement.risk.unknown+' 张工单风险未知'));
       row.append(riskCell);
       return row;
     });
-    reqCard.append(buildTable('核心需求进展与风险', ['核心需求', '负责人', '基础流程', '全部内容', '风险'], reqRows, '当前版本没有可识别的核心需求。'));
+    reqCard.append(buildTable('核心需求概况', ['核心需求', '负责人', '基础流程', '基础预计完成时间', '全部内容', '全部预计完成时间', '风险'], reqRows, '当前版本没有可识别的核心需求。'));
 
     const signalCard = node('div', 'card');
     signalCard.append(node('div', 'section-title', '当前管理信号'));
@@ -954,11 +1133,11 @@ async function renderVersionDetail(current, view) {
     return;
   }
 
-  const layout = node('div', 'task-layout' + (current.taskId ? ' with-panel' : ''));
+  const layout = node('div', 'task-layout');
   const taskList = node('div');
   taskList.append(renderTaskList(version, tasks, current));
   layout.append(taskList);
-  if (current.taskId) layout.append(renderTaskPanel(version, tasks, management, current));
+  view.versionTaskContext = { version, tasks, management, current };
   taskBody.append(layout);
   workspace.append(rail, detailPane);
   wrap.append(workspace);
@@ -1097,6 +1276,38 @@ function factFromManagement(management, taskId) {
   return management?.items?.find(item => item.sourceTaskId === taskId) ?? null;
 }
 
+function openTaskDrawer(version, tasks, management, current, { onClose = () => {}, onSaved = null, returnFocus = document.activeElement } = {}) {
+  const dialog = node('dialog', 'requirement-task-dialog');
+  dialog.setAttribute('aria-label', '任务详情');
+  dialog.append(renderTaskPanel(version, tasks, management, current, () => dialog.close(), onSaved ? () => { dialog.close(); onSaved(); } : null));
+  dialog.addEventListener('click', event => {
+    const bounds = dialog.getBoundingClientRect();
+    if (event.target === dialog && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) dialog.close();
+  });
+  dialog.addEventListener('close', () => {
+    const active = state.taskDrawer === dialog;
+    if (active) state.taskDrawer = null;
+    dialog.remove();
+    if (!active) return;
+    onClose();
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+  }, { once: true });
+  document.body.append(dialog);
+  state.taskDrawer = dialog;
+  dialog.showModal();
+  return dialog;
+}
+
+function openVersionTaskDrawer(context) {
+  openTaskDrawer(context.version, context.tasks, context.management, context.current, {
+    onClose: () => {
+      if (state.versionTaskContext !== context) return;
+      history.replaceState(null, '', taskHash(context.version.id, context.current.offset, null));
+      context.current = { ...context.current, taskId: null };
+    }
+  });
+}
+
 function renderTaskPanel(version, tasks, management, current, onClose = () => navigate(taskHash(version.id, current.offset, null)), onActualSaved = null) {
   const panel = node('aside', 'task-panel');
   panel.setAttribute('aria-label', '任务详情');
@@ -1126,6 +1337,7 @@ function renderTaskPanel(version, tasks, management, current, onClose = () => na
   addFact('来源工单 ID', task?.sourceTaskId || fact?.sourceTaskId);
   addFact('原始状态', task?.rawStatus || fact?.rawStatus);
   addFact('职能', (task?.functionName || fact?.functionName) || (task?.functionResolution === 'missing' ? '未填写' : '待配置'));
+  if (fact?.manualDeletion?.state === 'review') addFact('原人工删除原因', fact.manualDeletion.reason);
   addFact('来源可用性', PRESENCE_NAMES[task?.sourcePresence ?? fact?.sourcePresence] ?? '待核对');
   addFact('最近同步', formatDate(task?.lastSyncedAt ?? fact?.lastSyncedAt));
   const parentSourceTaskId = task?.parentSourceTaskId ?? fact?.parentSourceTaskId;
@@ -1154,6 +1366,7 @@ function renderTaskPanel(version, tasks, management, current, onClose = () => na
     };
     const dev = fact.timing?.development?.workingDays;
     const test = fact.timing?.test?.workingDays;
+    if(fact.risk){add('业务风险',({high:'高风险',watch:'需关注',normal:'正常',unknown:'未知'})[fact.risk.level]);add('反馈与计划对比',feedbackSummary(fact));add('风险说明',fact.risk.reason);if(fact.risk.feedback?.note)add('风险原因 / 所需协助',fact.risk.feedback.note);}
     add('计划工作日', fact.planWorkingDays === null || fact.planWorkingDays === undefined ? '未知' : fact.planWorkingDays + ' 日');
     const terminalDue = fact.semantic === 'delivered' ? '已完成，无需到期提醒' : fact.semantic === 'non_delivery' ? '已结束，无需到期提醒' : null;
     add('到期判断', terminalDue ?? (fact.due?.overdue ? '已逾期 ' + fact.due.workingDays + ' 个工作日' : fact.due?.dueSoon ? '3 个工作日内到期' : fact.due ? '未逾期' : '不可判断'));
@@ -1427,9 +1640,8 @@ async function renderRequirements(current, view) {
   breadcrumbs.append(link('行动中心', '#/action'), node('span', null, '/'), link(version.displayName, versionHash(version.id)), node('span', null, '/'), node('b', null, requirement?.title || '核心需求'));
   const wrap = node('div');
   const requirementHeader = node('div', 'requirement-header');
-  const requirementToolbar = node('div', 'requirement-toolbar');
   const requirementPicker = node('label', 'requirement-picker');
-  requirementPicker.append(node('span', null, '核心需求'));
+  requirementPicker.append(node('span', 'sr-only', '切换核心需求'));
   const requirementSelect = node('select', 'select');
   for (const candidate of management.requirements) {
     const option = node('option', null, candidate.title || '未命名需求');
@@ -1440,8 +1652,7 @@ async function renderRequirements(current, view) {
   requirementSelect.disabled = management.requirements.length === 0;
   requirementSelect.addEventListener('change', event => navigate(requirementsHash(version.id, event.target.value)));
   requirementPicker.append(requirementSelect);
-  requirementToolbar.append(requirementPicker);
-  requirementHeader.append(breadcrumbs, requirementToolbar);
+  requirementHeader.append(breadcrumbs, requirementPicker);
   wrap.append(requirementHeader);
 
   if (current.requirementId && !requirement) {
@@ -1474,7 +1685,7 @@ async function renderRequirements(current, view) {
     overviewMain.append(node('div', 'requirement-meta', '需求负责人：' + (root?.executorName || '身份待核对') + ' · 版本：' + version.displayName + ' · 预计完成：' + formatDay(plannedEnd)));
     const tags = node('div', 'requirement-tags');
     const foundation = requirementStage(requirement.stages.foundation);
-    tags.append(node('span', 'pill blue', '核心需求'), node('span', 'pill', direct.length + ' 张直属工作单'), node('span', 'pill', '基础流程 ' + foundation.text), node('span', 'pill', '风险待接入'));
+    tags.append(node('span', 'pill blue', '核心需求'), node('span', 'pill', direct.length + ' 张直属工作单'), node('span', 'pill', '基础流程 ' + foundation.text), riskPill(requirement.risk));
     overviewMain.append(tags);
     const facts = node('div', 'requirement-overview-facts');
     const overviewFacts = [
@@ -1541,21 +1752,23 @@ async function renderRequirements(current, view) {
         row.tabIndex = 0;
         row.setAttribute('role', 'button');
         row.setAttribute('aria-label', '查看任务详情：' + item.title);
-        const openTask = () => {
-          const dialog = node('dialog', 'requirement-task-dialog');
-          dialog.setAttribute('aria-label', '任务详情');
-          dialog.append(renderTaskPanel(version, { items: [] }, management, { ...current, taskId: item.sourceTaskId }, () => dialog.close(), () => { dialog.close(); route(); }));
-          dialog.addEventListener('close', () => { dialog.remove(); row.focus(); }, { once: true });
-          wrap.append(dialog);
-          dialog.showModal();
-        };
+        const openTask = () => openTaskDrawer(version, { items: [] }, management, { ...current, taskId: item.sourceTaskId }, { returnFocus: row, onSaved: () => route() });
         row.addEventListener('click', openTask);
         row.addEventListener('keydown', event => {
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openTask(); }
         });
         const actual = actualSpans.get(item.id) ?? { state: 'unknown' };
         const label = node('div', 'requirement-timeline-label');
-        label.append(node('b', null, item.title || '未命名工单'), node('span', 'gantt-estimate-label', timelineEstimateText(item)), node('span', 'gantt-actual-label ' + (actual.state === 'not_started' ? 'is-pending' : actual.state === 'unknown' ? 'is-unknown' : 'is-active'), timelineActualText(actual)));
+        const taskTitle = node('div', 'timeline-task-title');
+        const taskName = node('b', null, item.title || '未命名工单');
+        if (item.kind === 'professional' && requirement.rules?.foundation?.value?.includes(item.functionName)) {
+          const star = node('span', 'foundation-task-star', '★');
+          star.title = '基础流程任务';
+          star.setAttribute('aria-label', '基础流程任务');
+          taskTitle.append(star);
+        }
+        taskTitle.append(taskName);
+        label.append(taskTitle, node('span', 'gantt-estimate-label', timelineEstimateText(item)), node('span', 'gantt-actual-label ' + (actual.state === 'not_started' ? 'is-pending' : actual.state === 'unknown' ? 'is-unknown' : 'is-active'), timelineActualText(actual)));
         const track = node('div', 'requirement-track');
         const itemDays = requirementCalendar(item.plannedStartAt, item.plannedDueAt);
         const startIndex = days.findIndex(day => day.key === itemDays[0]?.key);
@@ -1571,10 +1784,11 @@ async function renderRequirements(current, view) {
         }
         const tone = timelineTone(item);
         if (startIndex >= 0 && endIndex >= startIndex) {
-          const bar = node('div', 'requirement-bar ' + tone, item.rawStatus || '状态未知');
+          const hasFeedback = !['delivered', 'non_delivery', 'not_started'].includes(item.semantic) && Boolean(item.risk?.feedback?.progressPercent != null && item.risk?.feedback?.situation && item.risk?.feedback?.submittedAt);
+          const bar = node('div', 'requirement-bar ' + tone + (hasFeedback ? ' has-feedback' : ''), timelineStatusText(item));
           bar.style.left = (startIndex / days.length * 100) + '%';
           bar.style.width = ((endIndex - startIndex + 1) / days.length * 100) + '%';
-          bar.title = item.title + ' · ' + item.rawStatus + ' · ' + timelineEstimateText(item);
+          bar.title = item.title + ' · ' + timelineStatusText(item) + ' · ' + timelineEstimateText(item);
           track.append(bar);
         } else {
           track.append(node('div', 'requirement-unplanned', '周期未配置，不绘制预估时间条'));
@@ -1670,6 +1884,39 @@ function updateAnomalyBadge(contexts) {
   badge.title = count + ' 张工单存在当前问题标记';
 }
 
+function openDeletionReview(version, item, action) {
+  const restoring = action === 'restore';
+  const title = restoring ? '确认恢复跟踪' : '人工确认删除';
+  const dialog = node('dialog', 'actual-time-dialog'); dialog.setAttribute('aria-label', title);
+  const focus = document.activeElement;
+  const close = button('关闭', () => dialog.close(), 'button small');
+  const head = node('div', 'actual-time-head'); head.append(node('h2', 'section-title', title), close);
+  const form = node('form'), body = node('div', 'actual-time-body'), actions = node('div', 'actual-time-actions section-actions');
+  body.append(node('p', 'task-number', formatTaskNumber(item.key, version.uniqueIdPrefix) + ' · ' + item.title));
+  body.append(node('p', 'note', restoring ? '确认已核实重新可读的来源工单，清除人工删除复核提示。' : '仅记录人工确认：退出当前统计和异常列表，保留历史与审计。此操作不会删除或修改 TB 工单；若来源再次可读，将恢复可见并提示复核。'));
+  const error = node('div', 'error-box'); error.setAttribute('role', 'alert'); error.hidden = true; body.append(error);
+  const reason = node('textarea'); reason.required = true; reason.maxLength = 500; reason.setAttribute('aria-label', '确认原因');
+  const field = node('label', 'field'); field.append(node('span', null, '确认原因'), reason); body.append(field);
+  const check = node('input'); check.type = 'checkbox'; check.required = true;
+  const confirmation = node('label', 'field'); confirmation.append(check, node('span', null, restoring ? '我已核实该工单应恢复跟踪' : '我已核实该工单已删除')); body.append(confirmation);
+  const cancel = button('取消', () => dialog.close(), 'button');
+  const save = button(restoring ? '确认恢复' : '确认已删除', () => {}, 'button button-primary'); save.type = 'submit';
+  actions.append(cancel, save); form.append(body, actions); dialog.append(head, form);
+  let saving = false;
+  dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+  dialog.addEventListener('close', () => { dialog.remove(); if (focus?.isConnected) focus.focus({ preventScroll: true }); }, { once: true });
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); if (saving || !form.reportValidity()) return;
+    saving = true; save.disabled = cancel.disabled = close.disabled = true; error.hidden = true;
+    try {
+      await api('/api/management/versions/' + version.id + '/items/' + item.id + '/deletion-review', { method: 'POST', body: { action, reason: reason.value.trim(), confirmed: check.checked } });
+      state.management.clear(); state.tasks.clear(); dialog.close(); await route();
+    } catch (failure) { error.textContent = failure.message; error.hidden = false; error.scrollIntoView({ block: 'nearest' }); }
+    finally { saving = false; save.disabled = cancel.disabled = close.disabled = false; }
+  });
+  document.body.append(dialog); dialog.showModal();
+}
+
 async function renderAnomalies(current, view) {
   setTitle('异常与审计', '当前异常工单与处理入口 · 配置及权限审计');
 
@@ -1718,12 +1965,27 @@ async function renderAnomalies(current, view) {
     const title = node('td');
     title.append(link(item.title, taskHash(context.version.id, 0, item.sourceTaskId), 'row-link'), node('div', 'cell-note', context.version.displayName));
     const actions = node('td');
-    actions.append(link('查看工单', taskHash(context.version.id, 0, item.sourceTaskId), 'row-link'));
+    actions.append(link('查看工单', taskHash(context.version.id, 0, item.sourceTaskId), 'row-link anomaly-view-task'));
     if (item.issues.some(issue => issue.includes('映射'))) actions.append(node('span', null, ' · '), link('核对状态语义', '#/config?section=status', 'row-link'));
-    row.append(title, node('td', 'wrap', item.issues.join('；')), actions);
+    const number = node('td', 'task-number');
+    number.append(link(formatTaskNumber(item.key, context.version.uniqueIdPrefix), taskHash(context.version.id, 0, item.sourceTaskId), 'row-link'));
+    row.append(number, title, node('td', 'wrap', item.issues.join('；')), actions);
+    if (['admin', 'owner'].includes(state.actor.role)) {
+      const restore = item.manualDeletion?.state === 'review' && item.sourcePresence === 'current';
+      if (restore || (item.manualDeletion?.state !== 'confirmed' && ['missing_unknown', 'deleted_confirmed'].includes(item.sourcePresence))) {
+        if (restore) actions.append(node('span', null, ' · '));
+        actions.append(button(restore ? '确认恢复跟踪' : '删除', () => openDeletionReview(context.version, item, restore ? 'restore' : 'confirm'), restore ? 'link-button' : 'link-button anomaly-delete'));
+      }
+    }
+    for (const trigger of [number.firstElementChild, title.firstElementChild, actions.firstElementChild]) {
+      trigger.addEventListener('click', event => {
+        event.preventDefault();
+        openTaskDrawer(context.version, { items: [] }, context.management, { ...current, taskId: item.sourceTaskId }, { returnFocus: trigger, onSaved: () => route() });
+      });
+    }
     return row;
   }));
-  issueCard.append(buildTable('当前异常工单', ['工单 / 版本', '问题与影响', '处理入口'], issueRows, failed ? '当前读取不完整，不能判断为无异常。' : '当前计算事实没有问题标记。'));
+  issueCard.append(buildTable('当前异常工单', ['工单编号', '工单 / 版本', '问题与影响', '处理入口'], issueRows, failed ? '当前读取不完整，不能判断为无异常。' : '当前计算事实没有问题标记。'));
   const audit = node('section', 'card');
   audit.append(node('h2', 'section-title', '审计记录'));
   if (['admin', 'owner'].includes(state.actor.role)) {
@@ -2103,6 +2365,10 @@ async function renderConfig(view, current) {
       calendarMonth = date.toISOString().slice(0, 7); renderCalendar();
     };
     const [year, month] = calendarMonth.split('-');
+    const monthPrefix = calendarMonth + '-';
+    calendarList.replaceChildren();
+    const specialRows = Object.entries(catalog.calendar ?? {}).filter(([day, entry]) => day.startsWith(monthPrefix) && entry).sort(([a], [b]) => a.localeCompare(b)).map(([day, entry]) => [day, entry.working ? '补班（工作日）' : '节假日', entry.intervals?.length ? entry.intervals.map(interval => interval.start + '–' + interval.end).join('、') : '无']);
+    calendarList.append(buildTable('本月特殊日期', ['日期', '生效类型', '时段'], specialRows.map(row => { const tr = node('tr'); row.forEach(value => tr.append(node('td', null, value))); return tr; }), '本月没有特殊日期。'));
     const title = node('h3'); title.append(document.createTextNode(year + ' 年 ' + Number(month) + ' 月 '), node('span', 'note', '点任意日期设置类型与说明'));
     const actions = node('div', 'cal-month-actions'); actions.append(button('‹ 上月', () => move(-1), 'button small'), button('下月 ›', () => move(1), 'button small'));
     controls.append(title, actions);
@@ -2297,6 +2563,9 @@ function renderHistory(view) {
 }
 
 function showLogin(message) {
+  state.taskDrawer?.remove();
+  state.taskDrawer = null;
+  state.versionTaskContext = null;
   state.actor = null;
   $('boot').hidden = true;
   $('app').hidden = true;
@@ -2332,8 +2601,13 @@ async function boot() {
     $('side-user').textContent = state.actor.displayName + ' · ' + (ROLE_NAMES[state.actor.role] ?? '权限未知');
     $('role-chip').textContent = ROLE_NAMES[state.actor.role] ?? '权限未知';
     const canSync = ['admin', 'owner'].includes(state.actor.role);
+    $('source-sync-controls').hidden = !canSync;
     $('tb-sync').hidden = !canSync;
-    if (canSync) $('tb-sync').addEventListener('click', syncLatestTb);
+    $('feedback-sync').hidden = !canSync;
+    if (canSync) {
+      $('tb-sync').addEventListener('click', syncLatestTb);
+      $('feedback-sync').addEventListener('click', syncLatestFeedback);
+    }
     $('logout').addEventListener('click', async () => {
       try {
         await api('/auth/logout', { method: 'POST', body: {} });
