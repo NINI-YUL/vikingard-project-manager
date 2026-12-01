@@ -567,7 +567,7 @@ body.v2-page {
 .requirement-page .requirement-timeline-row:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .requirement-task-dialog { position: fixed; inset: 0 0 0 auto; width: min(520px, 96vw); max-width: 96vw; height: 100dvh; max-height: 100dvh; margin: 0; padding: 0; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); }
 .timeline-task-title { display: flex; align-items: baseline; gap: 4px; }
-.requirement-page .requirement-timeline-label .foundation-task-star { margin: 0; flex: none; font-size: 10px; color: var(--ink-3); }
+.requirement-page .requirement-timeline-label .foundation-task-star { margin: 0; flex: none; font-size: 8px; color: var(--ink-3); }
 .requirement-task-dialog::backdrop { background: rgb(20 31 54 / 25%); }
 .requirement-task-dialog .task-panel { position: static; height: 100%; max-height: none; margin: 0; border: 0; border-radius: 0; }
 .requirement-page .requirement-timeline-label b { font-size: 12px; line-height: 18px; font-weight: 500; }

@@ -501,6 +501,7 @@ const calendarFixture = {
     await page.screenshot({ path: path.join(output, 'p09-requirement-desktop.png'), fullPage: true });
 
     assert.equal(await page.locator('.foundation-task-star').count(), 1);
+    assert.equal(await page.locator('.foundation-task-star').evaluate(element => getComputedStyle(element).fontSize), '8px');
     assert.equal(await page.locator('.timeline-task-title').filter({ has: page.locator('.foundation-task-star') }).locator('b').innerText(), 'ui');
     const timelineTask = page.locator('.requirement-timeline-row').first();
     await timelineTask.click();
