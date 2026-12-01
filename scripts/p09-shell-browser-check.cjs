@@ -79,6 +79,11 @@ function management(index) {
     optimizations: [], concurrency: { threshold: 3, attention: [], excluded: 0 }, sourceSnapshotAt: '2026-11-23T02:00:00Z', calculatedAt: '2026-11-23T02:05:00Z', revision: 1
   };
 }
+let anomalyOverride = null;
+function anomalyFixture(versionId) {
+ const items = versionIds.flatMap((id,index)=>(anomalyOverride?anomalyOverride(index):management(index).items).filter(item=>item.issues?.length).map((item,n)=>({id:'issue-'+index+'-'+n,number:'EX-'+index+n,section:'task',kind:'工单结构异常',object:item.title,impact:item.issues.join('；'),owner:'系统管理员',guide:'核对来源后重新同步',versionIds:[id],versionName:versions[index].displayName,firstSeenAt:'2026-11-23T02:00:00Z',works:[{id:item.id,sourceTaskId:item.sourceTaskId,number:'Viking-'+(item.key||'107541'),title:item.title,versionId:id,versionName:versions[index].displayName,manualDeletion:item.manualDeletion,sourcePresence:item.sourcePresence}]}))).filter(item=>!versionId||item.versionIds.includes(versionId));
+ return {items,types:['工单结构异常'],metrics:{pending:items.length,affected:items.length,knownAffected:items.length,pendingMappings:0},perVersion:versionIds.map(id=>({versionId:id,pending:items.filter(i=>i.versionIds.includes(id)).length,affected:items.filter(i=>i.versionIds.includes(id)).length,types:[['工单结构异常',items.filter(i=>i.versionIds.includes(id)).length]]})),errors:[]};
+}
 const tasks = Array.from({ length: 101 }, (_, index) => ({
   sourceTaskId: 'task-' + index, title: '测试任务 ' + index, visibleKey: String(107542 + index), parentVisibleKey: '107541', parentSourceTaskId: 'root',
   typeName: '子需求', functionName: 'UI界面', sourcePresence: 'current', lastSyncedAt: '2026-11-26T07:25:00Z', structureIssues: [], rawStatus: '开发中'
@@ -115,6 +120,8 @@ const calendarFixture = {
       let data;
       if (url.pathname === '/api/me') data = { id: 'test', displayName: '测试用户', role: 'viewer' };
       else if (url.pathname === '/api/versions') data = versions;
+      else if (url.pathname === '/api/anomalies') data = anomalyFixture(url.searchParams.get('version'));
+      else if (url.pathname === '/api/anomalies/audit') data = { items: [{ id:'audit-1', occurredAt:'2026-11-23T02:00:00Z', action:'management.calendar', object:'隔离验证', actor:'管理员', result:'已记录' }], types:[], nextOffset:null };
       else if (url.pathname === '/api/status') data = { pollingEnabled: false, actualTimeEditing: true, actualTimeBatch: true };
       else if (url.pathname === '/api/management') data = {
         revision: 1, functions: ['UI界面', 'UI图标', '客户端'], semantics: { not_started: '未开始', developing: '开发中' },
@@ -244,7 +251,7 @@ const calendarFixture = {
     await page.getByRole('link', { name: '数据待处理', exact: true }).click();
     await page.getByRole('region', { name: '数据待处理汇总' }).waitFor();
     assert.equal(await page.locator('#function-filter').isVisible(), false);
-    assert.match(await page.locator('#view').innerText(), /结构待核对/);
+    assert.match(await page.locator('#view').innerText(), /工单结构异常/);
     await page.getByRole('link', { name: '风险与到期', exact: true }).click();
     await page.locator('.action-grid').waitFor();
     assert.equal(await metric(3).innerText(), '0');
@@ -1206,16 +1213,19 @@ const calendarFixture = {
     await page.locator('.config-v2-nav').filter({ hasText: '人员与通知' }).click();
     await page.getByRole('region', { name: '人员与权限', exact: true }).waitFor();
     await page.getByRole('link', { name: /^异常与审计/ }).click();
-    await page.getByRole('region', { name: '最近系统审计', exact: true }).waitFor();
+    await page.getByRole('tab', { name: '审计记录', exact: true }).click();
+    await page.getByRole('region', { name: '处理与变更记录', exact: true }).waitFor();
     assert.match(await page.locator('#view').innerText(), /隔离验证/);
-    const anomalyTable = page.getByRole('region', { name: '当前异常工单', exact: true });
-    assert.deepEqual(await anomalyTable.locator('thead th').allTextContents(), ['工单编号', '工单 / 版本', '问题与影响', '处理入口']);
-    assert.equal(await anomalyTable.locator('tbody tr').first().locator('td').first().innerText(), 'Viking-107541');
-    assert.match(await anomalyTable.locator('tbody tr').first().locator('td').first().getByRole('link').getAttribute('href'), /task=root/);
+    await page.getByRole('tab', { name: '待处理异常', exact: true }).click();
+    const anomalyTable = page.getByRole('region', { name: '异常工单明细', exact: true });
+    await anomalyTable.waitFor();
+    assert.deepEqual(await anomalyTable.locator('thead th').allTextContents(), ['异常 / 工单', '问题与影响', '负责处理方', '处理入口']);
+    assert.match(await anomalyTable.locator('tbody tr').first().locator('td').first().innerText(), /Viking-107541/);
+    assert.equal(await anomalyTable.locator('tbody tr').first().getByRole('button', { name:'Viking-107541', exact:true }).count(), 1);
     const anomalyUrl = page.url();
     const anomalyRow = anomalyTable.locator('tbody tr').first();
-    for (const index of [0, 1, 3]) {
-      const trigger = anomalyRow.locator('td').nth(index).getByRole('link').first();
+    for (const [index, name] of ['Viking-107541', 'root', '查看工单'].entries()) {
+      const trigger = anomalyRow.getByRole('button', {name, exact:true});
       await trigger.click();
       const drawer = page.getByRole('dialog', { name: '任务详情', exact: true });
       await drawer.waitFor();
@@ -1260,14 +1270,15 @@ const calendarFixture = {
         await route.fulfill({ json: { saved: true } });
       }
     });
+    anomalyOverride = index => index || ['confirmed','restored'].includes(deletionState) ? [] : [{ ...fact('missing-task','standalone',null,null), id:'manual-item', key:'107055', title:'人工删除浏览器验证', sourcePresence:deletionState==='missing'?'missing_unknown':'current', issues:[deletionState==='missing'?'来源缺失，原因不明':'曾人工确认删除，来源已重新可读，请复核'], manualDeletion:deletionState==='review'?{state:'review',reason:'已人工核对删除'}:null }];
     await page.reload();
     const manualDelete = page.getByRole('button', { name: '删除', exact: true });
     await manualDelete.waitFor();
     for (const width of [375, 768, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       const position = await manualDelete.evaluate(button => {
-        const view = button.closest('td').querySelector('a').getBoundingClientRect(), bounds = button.getBoundingClientRect();
-        const viewLink = button.closest('td').querySelector('a');
+        const view = button.closest('td').querySelector('.anomaly-view-task').getBoundingClientRect(), bounds = button.getBoundingClientRect();
+        const viewLink = button.closest('td').querySelector('.anomaly-view-task');
         const range = document.createRange(); range.selectNodeContents(viewLink);
         return { below: bounds.top >= view.bottom, aligned: Math.abs(bounds.left - view.left) < 1, size: getComputedStyle(button).fontSize, viewLines: range.getClientRects().length };
       });
@@ -1294,7 +1305,7 @@ const calendarFixture = {
     deletionFailure = false;
     await deletionDialog.getByRole('button', { name: '确认已删除', exact: true }).click();
     await deletionDialog.waitFor({ state: 'detached' });
-    await page.getByRole('region', { name: '当前异常工单', exact: true }).waitFor();
+    await page.getByRole('region', { name: '异常工单明细', exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('#view').textContent.includes('人工删除浏览器验证'));
     assert.deepEqual(deletionWrites.at(-1), { action: 'confirm', reason: '已人工核对删除', confirmed: true });
     deletionState = 'review'; await page.reload();
@@ -1308,7 +1319,7 @@ const calendarFixture = {
     deletionState = 'missing';
     await page.route('**/api/me', route => route.fulfill({ json: { id: 'viewer', displayName: '查看者', role: 'viewer', csrf: 'fake-csrf' } }));
     await page.reload();
-    await page.getByRole('region', { name: '当前异常工单', exact: true }).waitFor();
+    await page.getByRole('region', { name: '异常工单明细', exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: '删除', exact: true }).count(), 0, 'viewer has no deletion entry');
     assert.deepEqual(errors, []);
     for (const message of consoleErrors) {

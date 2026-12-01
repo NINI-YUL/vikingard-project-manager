@@ -1,3 +1,4 @@
+import {refreshAnomalies} from './anomalies.mjs';
 import {syncScheduledVersion} from './version-source.mjs';
 export function createPoller(pool,source,{corpId,projectId,intervalSeconds=900,onError=()=>{}}) {
   let timer,stopped=true,pending;
@@ -11,6 +12,7 @@ export function createPoller(pool,source,{corpId,projectId,intervalSeconds=900,o
         try {results.push(await syncScheduledVersion(pool,id,binding=>{if(binding.corpId!==corpId)throw new Error('来源企业不匹配');return source.read(binding);},intervalSeconds));}
         catch(error){if(error.status!==409)onError();}
       }
+      if(due.length)await refreshAnomalies(pool,corpId);
       return results;
     })();
     try{return await pending;}finally{pending=null;}

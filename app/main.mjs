@@ -1,3 +1,4 @@
+import {refreshAnomalies} from './anomalies.mjs';
 import { loadConfig } from './config.mjs';
 import { poolFor } from './database.mjs';
 import { createTeambitionSource } from './teambition-source.mjs';
@@ -15,6 +16,8 @@ try {
   await pool.query('SELECT id FROM actual_time_corrections LIMIT 0');
   await pool.query('SELECT manual_deletion FROM work_items LIMIT 0');
   await pool.query('SELECT position FROM people LIMIT 0');
+  await pool.query('SELECT snapshot FROM anomaly_events LIMIT 0');
+  if(config.dingtalk?.corpId)await refreshAnomalies(pool,config.dingtalk.corpId);
   const source=config.teambition ? createTeambitionSource(config.teambition) : undefined;
   worker=config.loginEnabled && config.teambition?.pollingEnabled ? createPoller(pool,source,{corpId:config.dingtalk.corpId,projectId:config.teambition.projectId,intervalSeconds:config.teambition.pollIntervalSeconds??900,onError:()=>console.error('后台同步暂未完成；保留上次成功数据并等待重试')}) : undefined;
   server = createApplication(pool,config,{source});

@@ -19,7 +19,7 @@ test('P03 catalog upgrade preserves legacy source data and configuration',{skip:
   await pool.query('INSERT INTO management_rules(scope,scope_key,values) VALUES($1,$2,$3)',['system','system',JSON.stringify({foundation:['UI']})]);
   await pool.query('INSERT INTO people(id,display_name) VALUES($1,$2)',[randomUUID(),'迁移前人员']);
   const before=(await pool.query('SELECT id,function_name,raw_source FROM work_items ORDER BY source_task_id')).rows;
-  assert.equal(await migrate(pool),7);assert.equal(await migrate(pool),0);
+  assert.equal(await migrate(pool),8);assert.equal(await migrate(pool),0);
   assert.deepEqual((await pool.query('SELECT display_name,position,active FROM people')).rows,[{display_name:'迁移前人员',position:null,active:true}]);
   const after=(await pool.query('SELECT id,function_name,raw_source,function_resolution,structure_issues FROM work_items ORDER BY source_task_id')).rows;
   assert.deepEqual(after.map(({id,function_name,raw_source})=>({id,function_name,raw_source})),before);

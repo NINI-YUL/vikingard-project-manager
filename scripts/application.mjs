@@ -49,6 +49,9 @@ try {
     const count = await migrate(pool);
     await pool.query('GRANT SELECT,INSERT,UPDATE ON people,identity_mappings,access_grants,security_state TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT,UPDATE,DELETE ON login_sessions,oauth_requests TO vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT,UPDATE ON anomaly_issues TO vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT ON anomaly_events TO vikingpm_app');
+    await pool.query('GRANT USAGE ON SEQUENCE anomaly_issues_id_seq,anomaly_events_id_seq TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT ON audit_events TO vikingpm_app');
     await pool.query('GRANT USAGE ON SEQUENCE audit_events_id_seq TO vikingpm_app');
     await pool.query('GRANT SELECT ON schema_migrations TO vikingpm_app');
@@ -80,6 +83,9 @@ try {
     await pool.query('REVOKE UPDATE,DELETE ON feedback_revisions,feedback_validations,valid_feedback_history,feedback_reviews FROM vikingpm_app');
     await pool.query('GRANT SELECT,INSERT ON source_activities,source_observations TO vikingpm_app');
     await pool.query('REVOKE UPDATE,DELETE ON source_activities,source_observations FROM vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT,UPDATE ON anomaly_issues TO vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT ON anomaly_events TO vikingpm_app');
+    await pool.query('GRANT USAGE ON SEQUENCE anomaly_issues_id_seq,anomaly_events_id_seq TO vikingpm_app');
     console.log(`迁移完成；新增 ${count}`);
   } else if (command === 'bootstrap') {
     const config = loadConfig();
