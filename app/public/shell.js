@@ -1853,7 +1853,7 @@ export function peopleHash(personId, versionId = null, tab = null, offset = 0) {
 }
 
 function renderPeople(current, view) {
-  setTitle('人员详情', '工作分布与需要协调的事项');
+  setTitle('人员详情', '');
   const revision = state.routeRevision;
   const workspace = node('div', 'person-workspace' + (state.personRailCollapsed ? ' person-rail-collapsed' : ''));
   const rail = node('aside', 'person-rail'); rail.setAttribute('aria-label', '人员列表');
@@ -1888,7 +1888,7 @@ function renderPeople(current, view) {
   layout.append(main, recent); pane.append(hero, kpis, layout); workspace.append(rail, pane); view.replaceChildren(workspace); fillMetrics('loading'); updateRail();
   const live = () => state.actor && state.routeRevision === revision;
   const suffix = current.versionId ? '?version=' + encodeURIComponent(current.versionId) : '';
-  const historyLink = personId => link('查看完整历史', peopleHash(personId, current.versionId, 'history'), 'row-link person-history-link');
+  const historyLink = person => button('查看完整历史', event => openHistory(person, event.currentTarget), 'row-link person-history-link');
   let activePerson;
   const renderHero = data => {
     const crumbs = node('div', 'breadcrumbs');
@@ -1898,10 +1898,8 @@ function renderPeople(current, view) {
     const mapping = { confirmed: '人员映射已确认', pending: '人员映射待确认', disabled: '人员映射已停用' }[data.mappingStatus] || '人员映射状态未知';
     const delivery = { none: '尚无消息投递记录', sent: '最近消息已发送', failed: '最近消息投递失败', unknown: '消息投递结果未知', unavailable: '钉钉消息不可投递或身份待核对' }[data.deliveryStatus] || '消息投递状态未知';
     title.append(node('p', 'person-sub', (data.functions?.join('、') || '职能待确认') + ' · ' + mapping + ' · ' + delivery));
-    heading.append(title, node('span', 'person-no-rank', '不形成评分或排名'));
-    const actions = node('div', 'person-actions');
-    actions.append(link('返回行动中心', '#/action', 'button'), link('查看有效配置', '#/config?tab=rules', 'button'), historyLink(data.id));
-    hero.replaceChildren(crumbs, heading, actions);
+    heading.append(title);
+    hero.replaceChildren(crumbs, heading);
   };
   const openPersonTask = async (item, trigger) => {
     trigger.setAttribute('aria-busy', 'true');
@@ -1924,21 +1922,35 @@ function renderPeople(current, view) {
     }
     container.append(events.length ? list : node('p', 'note', '暂无相关变化记录'));
   };
-  const renderHistory = async person => {
-    kpis.hidden = true; recent.hidden = true;
-    main.replaceChildren(node('h2', 'section-title', '人员变化历史'), loading('正在读取已有变化记录…'));
-    main.append(link('返回人员详情', peopleHash(person.id, current.versionId), 'row-link'));
-    try {
-      const data = await api('/api/personnel/' + encodeURIComponent(person.id) + '/history' + (suffix ? suffix + '&' : '?') + 'offset=' + current.offset);
-      if (!live()) return;
-      if (data.error) throw new Error(data.error);
-      main.replaceChildren(node('h2', 'section-title', '人员变化历史'), node('p', 'note', '仅展示已保存的本人关联变化；系统观察时间不等于来源事件发生时间。'), link('返回人员详情', peopleHash(person.id, current.versionId), 'row-link'));
-      renderChanges(main, data.items || []);
-      const pages = node('div', 'section-actions');
-      if (current.offset > 0) pages.append(link('上一页', peopleHash(person.id, current.versionId, 'history', Math.max(0, current.offset - 50)), 'button'));
-      if (data.nextOffset != null) pages.append(link('下一页', peopleHash(person.id, current.versionId, 'history', data.nextOffset), 'button'));
-      main.append(pages);
-    } catch (error) { if (live()) main.replaceChildren(node('h2', 'section-title', '人员变化历史'), errorCard(error.message, () => renderHistory(person)), link('返回人员详情', peopleHash(person.id, current.versionId), 'row-link')); }
+  const openHistory = (person, trigger, offset = 0) => {
+    const dialog = node('dialog', 'actual-time-dialog person-history-dialog');
+    dialog.setAttribute('aria-label', '人员变化历史');
+    const head = node('div', 'actual-time-head');
+    head.append(node('h2', 'section-title', (person.name || '人员') + ' · 变化历史'), button('关闭', () => dialog.close(), 'button small'));
+    const body = node('div', 'actual-time-body');
+    dialog.append(head, body); workspace.append(dialog);
+    let request = 0;
+    dialog.addEventListener('close', () => { request++; dialog.remove(); if (live() && trigger?.isConnected) trigger.focus({ preventScroll: true }); }, { once: true });
+    dialog.addEventListener('click', event => {
+      const bounds = dialog.getBoundingClientRect();
+      if (event.target === dialog && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) dialog.close();
+    });
+    const load = async pageOffset => {
+      const ticket = ++request;
+      body.replaceChildren(loading('正在读取已有变化记录…'));
+      try {
+        const data = await api('/api/personnel/' + encodeURIComponent(person.id) + '/history' + (suffix ? suffix + '&' : '?') + 'offset=' + pageOffset);
+        if (!live() || !dialog.open || ticket !== request) return;
+        if (data.error) throw new Error(data.error);
+        body.replaceChildren(node('p', 'note', '仅展示已保存的本人关联变化；系统观察时间不等于来源事件发生时间。'));
+        renderChanges(body, data.items || []);
+        const pages = node('div', 'section-actions');
+        if (pageOffset > 0) pages.append(button('上一页', () => load(Math.max(0, pageOffset - 50)), 'button'));
+        if (data.nextOffset != null) pages.append(button('下一页', () => load(data.nextOffset), 'button'));
+        body.append(pages);
+      } catch (error) { if (live() && dialog.open && ticket === request) body.replaceChildren(errorCard(error.message, () => load(pageOffset))); }
+    };
+    dialog.showModal(); void load(offset);
   };
   const loadDetail = async person => {
     activePerson = person; renderHero(person); fillMetrics('loading');
@@ -1946,7 +1958,6 @@ function renderPeople(current, view) {
       const data = await api('/api/personnel/' + encodeURIComponent(person.id) + suffix);
       if (!live()) return;
       renderHero(data); fillMetrics(data.metrics);
-      if (current.tab === 'history') { await renderHistory(person); return; }
       main.replaceChildren(node('h2', 'section-title', '当前承担的核心专业子单'));
       main.append(node('p', 'note', '来自 ' + (Number.isInteger(data.requirementCount) ? data.requirementCount : '未知数量的') + ' 个核心需求 · 计划时间颜色仅表示到期关系'));
       if (data.notice) main.append(node('p', 'notice', data.notice));
@@ -1968,7 +1979,11 @@ function renderPeople(current, view) {
       recent.replaceChildren(node('h2', 'section-title', '最近变化'), node('p', 'note', '只记录本人相关的重要变化，不形成评分或排名'));
       if (data.changesError) recent.append(errorCard(data.changesError, () => loadDetail(person)));
       else renderChanges(recent, (data.changes || []).slice(0, 5));
-      recent.append(historyLink(person.id));
+      recent.append(historyLink(person));
+      if (current.tab === 'history') {
+        history.replaceState(null, '', peopleHash(person.id, current.versionId));
+        openHistory(person, recent.querySelector('.person-history-link'), current.offset);
+      }
     } catch (error) {
       if (!live()) return;
       fillMetrics(null);
@@ -1988,13 +2003,13 @@ function renderPeople(current, view) {
         railList.append(node('p', 'note', '暂无人员')); hero.replaceChildren(node('h1', 'person-title', '人员详情')); fillMetrics(null);
         main.replaceChildren(node('h2', 'section-title', '当前承担的核心专业子单'), node('p', 'note', '暂无人员')); recent.replaceChildren(node('h2', 'section-title', '最近变化'), node('p', 'note', '暂无相关变化记录')); return;
       }
-      const selected = current.personId ? people.find(p => p.id === current.personId) : people[0];
+      const selected = people.find(p => p.id === current.personId) || people[0];
       const groupNames = [...new Set(people.flatMap(p => p.functions?.length ? p.functions : ['职能待确认']))];
       groupNames.sort((a, b) => FUNCTION_NAMES.indexOf(a) - FUNCTION_NAMES.indexOf(b));
       for (const name of groupNames) {
         const group = node('div', 'person-function-group'); group.append(node('div', 'person-group-title', name));
         for (const person of people.filter(p => (p.functions?.length ? p.functions : ['职能待确认']).includes(name))) {
-          const trigger = button('', () => navigate(peopleHash(person.id, current.versionId, current.tab)), 'person-switch' + (person.id === selected?.id ? ' active' : ''));
+          const trigger = button('', () => navigate(peopleHash(person.id, current.versionId)), 'person-switch' + (person.id === selected?.id ? ' active' : ''));
           trigger.dataset.personId = person.id;
           trigger.append(node('b', null, person.name || '姓名待确认'), node('span', null, Number.isInteger(person.metrics?.overdue) ? person.metrics.overdue ? person.metrics.overdue + ' 张逾期' : '无逾期' : '逾期数量未知'));
           if (person.id === selected?.id) trigger.setAttribute('aria-current', 'true');
@@ -2002,9 +2017,8 @@ function renderPeople(current, view) {
         }
         railList.append(group);
       }
-      if (!selected) { fillMetrics(null); main.replaceChildren(errorCard('配置库中没有该人员，请从列表重新选择。')); recent.replaceChildren(node('h2', 'section-title', '最近变化'), node('p', 'note', '未选择可见人员')); return; }
       collapsedName.textContent = selected.name; collapsedName.title = selected.name;
-      if (!current.personId) history.replaceState(null, '', peopleHash(selected.id, current.versionId, current.tab));
+      if (current.personId !== selected.id) history.replaceState(null, '', peopleHash(selected.id, current.versionId, current.tab));
       await loadDetail(selected);
     } catch (error) { if (live()) { railList.replaceChildren(errorCard('人员列表读取失败：' + error.message, loadDirectory)); fillMetrics(null); main.replaceChildren(node('h2', 'section-title', '当前承担的核心专业子单'), node('p', 'note', '人员列表未取得')); recent.replaceChildren(node('h2', 'section-title', '最近变化'), node('p', 'note', '变化记录未知')); } }
   };

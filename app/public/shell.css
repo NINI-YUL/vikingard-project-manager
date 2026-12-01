@@ -1058,8 +1058,7 @@ body.v2-page {
 .personnel-page .person-title { font-size:24px; line-height:32px; font-weight:600; letter-spacing:-.5px; color:#344054; margin:2px 0 4px; }
 .personnel-page .person-heading .note { font-size:10px; line-height:18px; color:#737e91; }
 .personnel-page .person-sub { font-size:11px; line-height:20px; color:#687185; margin:0; overflow-wrap:anywhere; }
-.personnel-page .person-no-rank { font-size:10px; line-height:18px; padding:3px 8px; border-radius:5px; color:#687185; background:#f2f5fa; border:1px solid #e5eaf2; }
-.personnel-page .person-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:12px 0 18px; }
+.personnel-page .person-hero { margin-bottom:18px; }
 .personnel-page .card { background:var(--surface); border:1px solid #e4eaf1; border-radius:10px; box-shadow:var(--shadow-card); padding:17px; min-width:0; }
 .personnel-page .person-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:18px; }
 .personnel-page .person-kpis > .card, .personnel-page .person-detail-layout > .card { margin-top:0; }
@@ -1070,7 +1069,6 @@ body.v2-page {
 .personnel-page .person-metric.red { color:#a93e58; }
 .personnel-page .person-metric.blue { color:#405caa; }
 .personnel-page .person-detail-layout { display:grid; grid-template-columns:minmax(0,65fr) minmax(0,35fr); gap:18px; align-items:start; }
-.personnel-page .person-detail-layout:has(.person-recent[hidden]) { grid-template-columns:minmax(0,1fr); }
 .personnel-page .section-title { margin:0 0 8px; }
 .personnel-page .person-tasks > .note, .personnel-page .person-recent > .note { color:#737e91; font-size:10px; line-height:19px; margin:4px 0 13px; }
 .personnel-page .person-tasks .table-wrap { max-width:100%; overflow:auto; border:0; border-radius:5px; }
@@ -1083,7 +1081,7 @@ body.v2-page {
 .personnel-page .person-tasks th:last-child { border-radius:0 5px 5px 0; }
 .personnel-page .person-tasks td { font-size:12px; line-height:20px; color:#536078; padding:13px 8px; border-bottom:1px solid #edf0f5; overflow-wrap:anywhere; }
 .personnel-page .person-tasks td:nth-child(n+3) { font-size:11px; }
-.personnel-page .person-tasks td:nth-child(3) { font-size:10px; white-space:nowrap; }
+.personnel-page .person-tasks td:nth-child(3) { font-size:10px; white-space:normal; overflow-wrap:anywhere; }
 .personnel-page .person-tasks tr:last-child td { border-bottom:0; }
 .personnel-page .person-tasks tbody tr:hover { background:#fafbfe; }
 .personnel-page .person-plan-day { display:inline-block; white-space:nowrap; font-variant-numeric:tabular-nums; }
@@ -1100,7 +1098,9 @@ body.v2-page {
 .personnel-page .person-change time { font-size:10px; font-weight:400; color:#737e91; }
 .personnel-page .person-change .note { font-size:11px; line-height:19px; color:#536078; margin-top:3px; }
 .personnel-page .person-observed { color:#98a2b3; font-size:10px; }
-.personnel-page .person-history-link { display:inline-block; font-size:11px; line-height:20px; margin-top:12px; }
+.personnel-page .person-history-link { display:inline-block; border:0; background:none; padding:0; font-family:inherit; font-size:11px; line-height:20px; margin-top:12px; cursor:pointer; }
+.personnel-page .person-history-dialog .actual-time-body { overflow:auto; }
+.personnel-page .person-history-dialog .section-title { margin:0; }
 .personnel-page :is(button,a,[tabindex]):focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
 @media(max-width:1350px) { .personnel-page .person-detail-layout { grid-template-columns:minmax(0,1fr); } .personnel-page .person-kpis { gap:9px; } .personnel-page .person-metric { font-size:24px; } }
 @media(max-width:1050px) and (min-width:761px) { .personnel-page .content { padding:18px 20px 26px; } .personnel-page .person-workspace { grid-template-columns:145px minmax(0,1fr); gap:14px; } .personnel-page .person-workspace.person-rail-collapsed { grid-template-columns:44px minmax(0,1fr); } .personnel-page .person-kpis { grid-template-columns:1fr 1fr; } }

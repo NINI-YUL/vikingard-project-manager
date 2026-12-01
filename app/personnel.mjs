@@ -93,7 +93,11 @@ export async function readPersonnel(pool,actor,{corpId,versionId=null,personId=n
     await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await requireCurrentRole(client,actor.id,'viewer',false);
     const data=await context(client,corpId,versionId,now);
-    if(!personId)return {people:data.people.map(person=>{const {items,...summary}=personnelSummary(person,data.mappings,data.contexts);return summary;}),calculatedAt:now};
+    if(!personId) {
+      const people=data.people.map(person=>personnelSummary(person,data.mappings,data.contexts)).filter(summary=>summary.items.length>0).map(({items,...summary})=>summary);
+      if(!people.length&&data.contexts.some(c=>c.error||c.version.last_status!=='succeeded'))throw new Denied(503,'来源读取不完整，暂无法确认有工单人员，请重试');
+      return {people,calculatedAt:now};
+    }
     const person=data.people.find(p=>p.id===personId);
     if(!person)throw new Denied(404,'配置库中没有该人员');
     const summary=personnelSummary(person,data.mappings,data.contexts);
