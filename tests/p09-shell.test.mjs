@@ -97,7 +97,7 @@ test('actual timeline reuses source-derived timer totals including pauses and co
 });
 
 test('P09 shell routes keep stable version and task objects', () => {
-  assert.deepEqual(parseHash(''), { raw: '/action', offset: 0, taskId: null, versionId: null, requirementId: null, tab: null, name: 'action' });
+  assert.deepEqual(parseHash(''), { raw: '/action', offset: 0, taskId: null, versionId: null, requirementId: null, personId: null, tab: null, name: 'action' });
   assert.equal(parseHash('#/versions').name, 'versions');
   const detail = parseHash('#/versions/11111111-1111-1111-1111-111111111111?offset=200&task=task-7');
   assert.equal(detail.name, 'versionDetail');

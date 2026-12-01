@@ -1,3 +1,4 @@
+import {readPersonnel,setPersonnelPosition} from './personnel.mjs';
 import {reviewDeletion} from './manual-deletion.mjs';
 import {readActualTime,saveActualTime} from './actual-time.mjs';
 import {configureFeedback,approveFeedbackReview,refreshFeedbackBatch,feedbackOverview,createFeedbackReader} from './feedback.mjs';
@@ -11,6 +12,7 @@ import { beginLogin, completeLogin } from './dingtalk.mjs';
 import { enrollVersion, syncVersion } from './version-source.mjs';
 
 const assets = new Map([['/', ['text/html; charset=utf-8','index.html']],['/acceptance', ['text/html; charset=utf-8','acceptance.html']],['/acceptance.html', ['text/html; charset=utf-8','acceptance.html']],['/app.js',['text/javascript; charset=utf-8','app.js']],['/shell.js',['text/javascript; charset=utf-8','shell.js']],['/shell.css',['text/css; charset=utf-8','shell.css']],['/function-catalog.mjs',['text/javascript; charset=utf-8','../function-catalog.mjs']],['/feedback-ui.js',['text/javascript; charset=utf-8','feedback-ui.js']],['/management-ui.js',['text/javascript; charset=utf-8','management-ui.js']],['/style.css',['text/css; charset=utf-8','style.css']]]);
+assets.set('/position-catalog.mjs', ['text/javascript; charset=utf-8', '../position-catalog.mjs']);
 assets.set('/management-forms.html', ['text/html; charset=utf-8', 'management-forms.html']);
 for (const weight of [400, 500, 600, 700]) {
   assets.set(`/assets/jakarta-${weight}.ttf`, ['font/ttf', `assets/jakarta-${weight}.ttf`]);
@@ -89,6 +91,8 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         const sourceIds=Array.isArray(input.sourceIds)?input.sourceIds:[input.sourceId];
         return json(res,200,await refreshFeedbackBatch(pool,actor,{sourceIds,versionId:input.versionId,reason:input.reason},source,feedbackReader??createFeedbackReader(config)));
       }
+      const personnel=path.match(/^\/api\/personnel(?:\/([0-9a-f-]{36})(\/history)?)?$/i);
+      if(req.method==='GET'&&personnel)return json(res,200,await readPersonnel(pool,actor,{corpId:config.dingtalk.corpId,versionId:url.searchParams.get('version')||null,personId:personnel[1]??null,history:Boolean(personnel[2]),offset:Number(url.searchParams.get('offset')??0)}));
       if(req.method==='GET'&&path==='/api/management')return json(res,200,await managementCatalog(pool));
       const deletionReview=path.match(/^\/api\/management\/versions\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/deletion-review$/i);
       if(req.method==='POST'&&deletionReview)return json(res,200,await reviewDeletion(pool,actor,deletionReview[1],deletionReview[2],await body(req)));
@@ -166,6 +170,8 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
       if (req.method === 'POST' && path === '/auth/logout') {
         await logout(pool,jar.vpm_session); res.setHeader('Set-Cookie',cookie(config,'vpm_session','',0)); return json(res,200,{ok:true});
       }
+      const positionTarget=path.match(/^\/api\/personnel\/([0-9a-f-]{36})\/position$/i);
+      if(req.method==='PATCH'&&positionTarget)return json(res,200,await setPersonnelPosition(pool,actor,positionTarget[1],await body(req),config.dingtalk.corpId));
       if (req.method === 'GET' && path === '/api/access') { requireRole(actor,'owner'); return json(res,200,await listPeople(pool,actor.id)); }
       if (req.method === 'GET' && path === '/api/audit') {
         requireRole(actor,'admin');

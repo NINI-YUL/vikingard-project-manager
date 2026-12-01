@@ -11,7 +11,7 @@ export function requireRole(actor, minimum) {
 }
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const text = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max && !/[\x00-\x1f]/.test(value);
-const safePerson = row => row && ({ id: row.id, displayName: row.display_name, active: row.active, mappingEnabled: row.enabled, confirmed: row.confirmed, role: row.role });
+const safePerson = row => row && ({ id: row.id, displayName: row.display_name, position: row.position ?? null, active: row.active, mappingEnabled: row.enabled, confirmed: row.confirmed, role: row.role });
 async function actorNow(client, id) {
   if (!uuid(id)) return null;
   const result = await client.query(`SELECT p.id, g.role FROM people p JOIN identity_mappings i ON i.person_id=p.id JOIN access_grants g ON g.person_id=p.id
@@ -60,7 +60,7 @@ export async function listPeople(pool, actorId) {
 }
 export async function changePerson(pool, actorId, personId, patch, kind) {
   const allowed = kind === 'access' ? ['role', 'reason'] : ['active', 'mappingEnabled', 'reason'];
-  if (!uuid(personId) || !patch || Object.keys(patch).some(key => !allowed.includes(key)) || !text(patch.reason, 500)) throw new Denied(400, '变更字段或原因不合法');
+  if (!uuid(personId) || !patch || Object.keys(patch).some(key => !allowed.includes(key)) || (patch.reason !== undefined && (typeof patch.reason !== 'string' || patch.reason.length > 500 || /[\x00-\x1f\x7f]/.test(patch.reason)))) throw new Denied(400, '变更字段或原因不合法');
   if (kind === 'access' ? !roles.includes(patch.role) : (!['active', 'mappingEnabled'].some(key => key in patch) || ['active', 'mappingEnabled'].some(key => key in patch && typeof patch[key] !== 'boolean'))) throw new Denied(400, '变更值不合法');
   return transaction(pool, async client => {
     await lock(client);
@@ -81,7 +81,7 @@ export async function changePerson(pool, actorId, personId, patch, kind) {
     await client.query('UPDATE login_sessions SET revoked_at=now() WHERE person_id=$1 AND revoked_at IS NULL', [personId]);
     await revalidateFeedback(client);
     const after = safePerson(target);
-    await audit(client, actorId, personId, kind === 'access' ? 'access.change' : 'identity.change', before, after, patch.reason);
+    await audit(client, actorId, personId, kind === 'access' ? 'access.change' : 'identity.change', before, after, patch.reason?.trim() || (kind === 'access' ? '调整系统权限' : '调整身份配置'));
     return after;
   });
 }

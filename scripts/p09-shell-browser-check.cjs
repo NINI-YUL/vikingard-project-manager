@@ -818,8 +818,14 @@ const calendarFixture = {
     assert.ok(actualWrites.at(-1).changes.some(c => c.stage === 'test')); assert.equal(actualRecords.length, 4);
     actualRecords = []; Object.assign(actualSource, originalActualSource); Object.assign(facts[1], actualFact());
     const peopleRecords = [{ id: 'owner', displayName: '测试所有者', role: 'owner', active: true, mappingEnabled: true, confirmed: true }, { id: 'person-a', displayName: '测试查看者', role: 'viewer', active: true, mappingEnabled: true, confirmed: true }];
-    const permissionWrites = [], identityWrites = [], identityStateWrites = [];
+    const permissionWrites = [], identityWrites = [], identityStateWrites = [], positionWrites = [];
     await page.route('**/api/access', route => route.fulfill({ json: peopleRecords }));
+    await page.route('**/api/personnel/*/position', async route => {
+      assert.equal(route.request().method(), 'PATCH');
+      assert.equal(route.request().headers()['x-csrf-token'], 'fake-csrf');
+      const input = route.request().postDataJSON(); positionWrites.push(input);
+      peopleRecords[1].position = input.position || null; await route.fulfill({ json: peopleRecords[1] });
+    });
     await page.route('**/api/access/*', async route => {
       assert.equal(route.request().method(), 'PATCH');
       assert.equal(route.request().headers()['x-csrf-token'], 'fake-csrf');
@@ -1099,7 +1105,7 @@ const calendarFixture = {
 
     await useSpace('people');
     const peopleRegion = page.getByRole('region', { name: '人员与权限', exact: true });
-    assert.deepEqual(await peopleRegion.locator('thead th').allTextContents(), ['人员', '系统权限', '身份状态', '操作']);
+    assert.deepEqual(await peopleRegion.locator('thead th').allTextContents(), ['人员', '岗位归属', '系统权限', '身份状态', '操作']);
     assert.ok(await peopleRegion.locator('.person-access').count() >= 2);
     assert.ok(await peopleRegion.locator('.person-map').count() >= 2);
     await page.getByRole('button', { name: '通知对象', exact: true }).click();
@@ -1119,16 +1125,42 @@ const calendarFixture = {
     await personRow.getByRole('button', { name: '编辑权限', exact: true }).click();
     assert.equal(await personEditor.getByLabel('系统权限', { exact: true }).inputValue(), 'viewer');
     await personEditor.getByLabel('系统权限', { exact: true }).selectOption('admin');
-    await personEditor.getByLabel('变更依据与原因', { exact: true }).fill('隔离权限修改');
+    assert.equal(await personEditor.getByLabel('变更依据与原因', { exact: true }).count(), 0);
     await personEditor.getByRole('button', { name: '确认保存', exact: true }).click();
     await personEditor.waitFor({ state: 'hidden' });
-    assert.deepEqual(permissionWrites, [{ role: 'admin', reason: '隔离权限修改' }]);
+    assert.deepEqual(permissionWrites, [{ role: 'admin' }]);
+    await personRow.getByRole('button', { name: '编辑岗位', exact: true }).click();
+    assert.equal(await personEditor.getByLabel('岗位归属', { exact: true }).evaluate(e => e.tagName), 'SELECT');
+    assert.deepEqual(await personEditor.getByLabel('岗位归属', { exact: true }).locator('option').allTextContents(), ['岗位待配置', '测试', '策划', '客户端', '服务端', '美术', '运营', 'PM', 'UI', '动效']);
+    await personEditor.getByLabel('岗位归属', { exact: true }).selectOption('测试');
+    assert.equal(await personEditor.getByLabel('变更依据与原因', { exact: true }).count(), 0);
+    await personEditor.getByRole('button', { name: '确认保存', exact: true }).click();
+    await personEditor.waitFor({ state: 'hidden' });
+    assert.deepEqual(positionWrites, [{ position: '测试' }]);
+    assert.equal(peopleRecords[1].role, 'admin', 'position edit cannot change access role');
+    await personRow.getByRole('button', { name: '编辑岗位', exact: true }).click();
+    assert.equal(await personEditor.getByLabel('岗位归属', { exact: true }).inputValue(), '测试');
+    await personEditor.getByLabel('岗位归属', { exact: true }).selectOption('');
+    assert.equal(await personEditor.getByLabel('变更依据与原因', { exact: true }).count(), 0);
+    await personEditor.getByRole('button', { name: '确认保存', exact: true }).click();await personEditor.waitFor({ state: 'hidden' });
+    assert.deepEqual(positionWrites[1], { position: '' });
+    peopleRecords[1].position = '旧岗位名称';
+    await page.locator('#mg-refresh').click();await personRow.locator('td').nth(1).getByText('旧岗位名称', { exact: true }).waitFor();
+    await personRow.getByRole('button', { name: '编辑岗位', exact: true }).click();
+    assert.equal(await personEditor.getByLabel('岗位归属', { exact: true }).inputValue(), '旧岗位名称');
+    const legacySelection = await personEditor.getByLabel('岗位归属', { exact: true }).evaluate(e => ({ value: e.value, selected: [...e.selectedOptions].map(o => ({ value: o.value, disabled: o.disabled })) }));
+    assert.deepEqual(legacySelection, { value: '旧岗位名称', selected: [{ value: '旧岗位名称', disabled: true }] });
+    await personEditor.getByRole('button', { name: '取消', exact: true }).click();
+    assert.equal(peopleRecords[1].position, '旧岗位名称', 'opening/cancelling does not overwrite legacy data');
+
+    assert.match(await personRow.innerText(), /测试/);
+
     await personRow.getByRole('button', { name: '编辑身份', exact: true }).click();
     await personEditor.getByLabel('启用人员', { exact: true }).uncheck();
-    await personEditor.getByLabel('变更依据与原因', { exact: true }).fill('隔离身份停用');
+    assert.equal(await personEditor.getByLabel('变更依据与原因', { exact: true }).count(), 0);
     await personEditor.getByRole('button', { name: '确认保存', exact: true }).click();
     await personEditor.waitFor({ state: 'hidden' });
-    assert.deepEqual(identityStateWrites, [{ active: false, mappingEnabled: true, reason: '隔离身份停用' }]);
+    assert.deepEqual(identityStateWrites, [{ active: false, mappingEnabled: true }]);
     await page.getByRole('button', { name: '登记已核实身份', exact: true }).click();
     await personEditor.getByLabel('显示姓名', { exact: true }).fill('隔离登记人员');
     await personEditor.getByLabel('已核实的钉钉 Union ID', { exact: true }).fill('fake-union-id');
