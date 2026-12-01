@@ -1,3 +1,4 @@
+import {readPersonnel} from './personnel.mjs';
 import {reviewDeletion} from './manual-deletion.mjs';
 import {readActualTime,saveActualTime} from './actual-time.mjs';
 import {configureFeedback,approveFeedbackReview,refreshFeedbackBatch,feedbackOverview,createFeedbackReader} from './feedback.mjs';
@@ -89,6 +90,8 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         const sourceIds=Array.isArray(input.sourceIds)?input.sourceIds:[input.sourceId];
         return json(res,200,await refreshFeedbackBatch(pool,actor,{sourceIds,versionId:input.versionId,reason:input.reason},source,feedbackReader??createFeedbackReader(config)));
       }
+      const personnel=path.match(/^\/api\/personnel(?:\/([0-9a-f-]{36})(\/history)?)?$/i);
+      if(req.method==='GET'&&personnel)return json(res,200,await readPersonnel(pool,actor,{corpId:config.dingtalk.corpId,versionId:url.searchParams.get('version')||null,personId:personnel[1]??null,history:Boolean(personnel[2]),offset:Number(url.searchParams.get('offset')??0)}));
       if(req.method==='GET'&&path==='/api/management')return json(res,200,await managementCatalog(pool));
       const deletionReview=path.match(/^\/api\/management\/versions\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/deletion-review$/i);
       if(req.method==='POST'&&deletionReview)return json(res,200,await reviewDeletion(pool,actor,deletionReview[1],deletionReview[2],await body(req)));
