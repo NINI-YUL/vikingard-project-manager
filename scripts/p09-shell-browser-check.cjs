@@ -50,6 +50,7 @@ facts[5].parentSourceTaskId = 'root-2';
 facts[5].requirementTitle = '第二个核心需求';
 function management(index) {
   const requirement = {
+    rules: { foundation: { value: ['UI界面'] } },
     id: 'requirement-root', title: '测试核心需求', risk:{level:'high',high:1,watch:0,unknown:0},
     stages: {
       foundation: { plannedCompletion: { latestDate: '2026-12-01', unknownCount: 1 }, calculable: true, complete: false, completedCount: 0, totalCount: 2, incompleteFunctions: ['UI界面', '客户端'], missingFunctions: ['客户端'], blockedTaskCount: 2 },
@@ -205,6 +206,7 @@ const calendarFixture = {
     assert.match(await page.locator('.action-risk.high').innerText(),/2026-11-23 10:00/);
     assert.deepEqual(await page.locator('.action-risk').first().locator('thead th').allTextContents(),['任务','执行者','TB状态','反馈进度','时间进度','截止时间','风险情况','风险备注','反馈时间']);
     assert.equal(await page.locator('.action-risk.high').evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(255, 255, 255)');
+    assert.equal(await page.getByRole('region', { name: '已逾期核心专业子单', exact: true }).locator('.row-link').first().getAttribute('href'), '#/requirements?version=' + versionIds[0] + '&requirement=requirement-root');
     const riskCard = page.locator('.action-main .action-risk-section');
     const riskTable = riskCard.locator('.action-risk table').first();
     assert.equal(await riskTable.evaluate(element => getComputedStyle(element).tableLayout), 'fixed');
@@ -393,7 +395,31 @@ const calendarFixture = {
     await page.screenshot({ path: path.join(output, 'p09-version-expanded.png') });
     await page.getByRole('button', { name: '下一页', exact: true }).click();
     await page.waitForFunction(() => location.hash.includes('offset=100') && document.querySelector('.count-line')?.textContent.includes('本页 1 张'));
-    await page.getByRole('region', { name: '任务详情列表', exact: true }).locator('tbody tr').first().click();
+    const versionTaskRow = page.getByRole('region', { name: '任务详情列表', exact: true }).locator('tbody tr').first();
+    await versionTaskRow.scrollIntoViewIfNeeded();
+    const taskScroll = await page.evaluate(() => scrollY);
+    assert.ok(taskScroll > 0, 'scroll regression starts below the page header');
+    await versionTaskRow.click();
+    await page.getByRole('dialog', { name: '任务详情', exact: true }).waitFor();
+    assert.ok(Math.abs(await page.evaluate(() => scrollY) - taskScroll) < 2, 'opening version drawer preserves list scroll');
+    await page.locator('.task-panel .panel-title').click();
+    assert.equal(await page.getByRole('dialog', { name: '任务详情', exact: true }).isVisible(), true, 'inside clicks keep the drawer open');
+    for (const width of [375, 768, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      const drawer = page.getByRole('dialog', { name: '任务详情', exact: true });
+      const bounds = await drawer.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, overflow: element.scrollWidth > element.clientWidth };
+      });
+      assert.ok(bounds.left >= 0 && Math.abs(bounds.right - width) < 1 && !bounds.overflow, width + 'px version task drawer stays on the right');
+      await page.screenshot({ path: path.join(output, 'p09-version-task-drawer-' + width + '.png') });
+    }
+    await page.mouse.click(230, 200);
+    await page.getByRole('dialog', { name: '任务详情', exact: true }).waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !location.hash.includes('task='));
+    assert.doesNotMatch(page.url(), /task=/);
+    assert.equal(await page.locator('.version-tasks').evaluate(element => element.open), true);
+    await versionTaskRow.click();
     await page.locator('.task-panel').waitFor();
     assert.equal(await page.locator('.panel-title').innerText(), '测试任务 100');
     assert.equal(await drawerFact(page.locator('.task-panel'), '来源可用性').innerText(), '本次可读');
@@ -403,6 +429,10 @@ const calendarFixture = {
     assert.equal(await page.locator('.panel-title').innerText(), '测试任务 100');
     assert.match(page.url(), /offset=100&task=task-100/);
     assert.match(await page.locator('.task-panel').innerText(), /Viking-107642/);
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: '任务详情', exact: true }).waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !location.hash.includes('task='));
+    assert.doesNotMatch(page.url(), /task=/);
     assert.equal(await page.locator('.version-tasks').evaluate(element => element.open), true);
     await page.getByRole('link', { name: '需求', exact: true }).click();
     await page.locator('.requirement-overview').waitFor();
@@ -470,7 +500,14 @@ const calendarFixture = {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.screenshot({ path: path.join(output, 'p09-requirement-desktop.png'), fullPage: true });
 
+    assert.equal(await page.locator('.foundation-task-star').count(), 1);
+    assert.equal(await page.locator('.timeline-task-title').filter({ has: page.locator('.foundation-task-star') }).locator('b').innerText(), 'ui');
     const timelineTask = page.locator('.requirement-timeline-row').first();
+    await timelineTask.click();
+    await page.getByRole('dialog', { name: '任务详情', exact: true }).waitFor();
+    await page.mouse.click(230, 200);
+    await page.getByRole('dialog', { name: '任务详情', exact: true }).waitFor({ state: 'detached' });
+    assert.equal(await timelineTask.evaluate(element => document.activeElement === element), true);
     await timelineTask.click();
     const taskDrawer = page.getByRole('dialog', { name: '任务详情', exact: true });
     await taskDrawer.waitFor();

@@ -29,6 +29,8 @@ const state = {
   expandedTasks: new Set(),
   actionTab: 'delivery',
   versionRailCollapsed: false,
+  versionTaskContext: null,
+  taskDrawer: null,
   routeRevision: 0
 };
 
@@ -627,11 +629,22 @@ function syncVersionSelect(route) {
 
 async function route() {
   if (!state.actor) return;
+  const current = parseHash(location.hash);
+  const taskContext = state.versionTaskContext;
+  if (current.name === 'versionDetail' && taskContext && current.versionId === taskContext.version.id && current.offset === taskContext.current.offset && current.taskId !== taskContext.current.taskId) {
+    taskContext.current = current;
+    state.taskDrawer?.remove();
+    state.taskDrawer = null;
+    if (current.taskId) openVersionTaskDrawer(taskContext);
+    return;
+  }
+  state.taskDrawer?.remove();
+  state.taskDrawer = null;
+  state.versionTaskContext = null;
   const revision = ++state.routeRevision;
   $('requirement-switcher').replaceChildren();
   $('requirement-switcher').hidden = true;
   clearMessage();
-  const current = parseHash(location.hash);
   if (!location.hash) history.replaceState(null, '', '#/action');
   document.body.classList.toggle('version-page', ['versions', 'versionDetail'].includes(current.name));
   document.body.classList.toggle('requirement-page', current.name === 'requirements');
@@ -658,6 +671,8 @@ async function route() {
   }
   view.focus({ preventScroll: true });
   window.scrollTo({ top: 0, behavior: 'auto' });
+  state.versionTaskContext = content.versionTaskContext ?? null;
+  if (state.versionTaskContext?.current.taskId) openVersionTaskDrawer(state.versionTaskContext);
 }
 
 async function renderRoute(current, view, revision) {
@@ -871,7 +886,7 @@ async function renderAction(current, view) {
   const rows = overdue.map(item => {
     const row = node('tr');
     const identity = node('td');
-    identity.append(link(item.title, taskHash(item.version.id, 0, item.sourceTaskId), 'row-link'),
+    identity.append(link(item.title, requirementsHash(item.version.id, item.requirementId), 'row-link'),
       node('div', 'cell-note', (item.requirementTitle || '所属需求待核对') + ' · ' + item.version.displayName));
     const days = node('td');
     days.append(node('span', 'overdue-days', '逾期 ' + item.due.workingDays + ' 日'));
@@ -1118,11 +1133,11 @@ async function renderVersionDetail(current, view) {
     return;
   }
 
-  const layout = node('div', 'task-layout' + (current.taskId ? ' with-panel' : ''));
+  const layout = node('div', 'task-layout');
   const taskList = node('div');
   taskList.append(renderTaskList(version, tasks, current));
   layout.append(taskList);
-  if (current.taskId) layout.append(renderTaskPanel(version, tasks, management, current));
+  view.versionTaskContext = { version, tasks, management, current };
   taskBody.append(layout);
   workspace.append(rail, detailPane);
   wrap.append(workspace);
@@ -1259,6 +1274,38 @@ function renderTaskList(version, tasks, current) {
 
 function factFromManagement(management, taskId) {
   return management?.items?.find(item => item.sourceTaskId === taskId) ?? null;
+}
+
+function openTaskDrawer(version, tasks, management, current, { onClose = () => {}, onSaved = null, returnFocus = document.activeElement } = {}) {
+  const dialog = node('dialog', 'requirement-task-dialog');
+  dialog.setAttribute('aria-label', '任务详情');
+  dialog.append(renderTaskPanel(version, tasks, management, current, () => dialog.close(), onSaved ? () => { dialog.close(); onSaved(); } : null));
+  dialog.addEventListener('click', event => {
+    const bounds = dialog.getBoundingClientRect();
+    if (event.target === dialog && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) dialog.close();
+  });
+  dialog.addEventListener('close', () => {
+    const active = state.taskDrawer === dialog;
+    if (active) state.taskDrawer = null;
+    dialog.remove();
+    if (!active) return;
+    onClose();
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+  }, { once: true });
+  document.body.append(dialog);
+  state.taskDrawer = dialog;
+  dialog.showModal();
+  return dialog;
+}
+
+function openVersionTaskDrawer(context) {
+  openTaskDrawer(context.version, context.tasks, context.management, context.current, {
+    onClose: () => {
+      if (state.versionTaskContext !== context) return;
+      history.replaceState(null, '', taskHash(context.version.id, context.current.offset, null));
+      context.current = { ...context.current, taskId: null };
+    }
+  });
 }
 
 function renderTaskPanel(version, tasks, management, current, onClose = () => navigate(taskHash(version.id, current.offset, null)), onActualSaved = null) {
@@ -1704,21 +1751,23 @@ async function renderRequirements(current, view) {
         row.tabIndex = 0;
         row.setAttribute('role', 'button');
         row.setAttribute('aria-label', '查看任务详情：' + item.title);
-        const openTask = () => {
-          const dialog = node('dialog', 'requirement-task-dialog');
-          dialog.setAttribute('aria-label', '任务详情');
-          dialog.append(renderTaskPanel(version, { items: [] }, management, { ...current, taskId: item.sourceTaskId }, () => dialog.close(), () => { dialog.close(); route(); }));
-          dialog.addEventListener('close', () => { dialog.remove(); row.focus(); }, { once: true });
-          wrap.append(dialog);
-          dialog.showModal();
-        };
+        const openTask = () => openTaskDrawer(version, { items: [] }, management, { ...current, taskId: item.sourceTaskId }, { returnFocus: row, onSaved: () => route() });
         row.addEventListener('click', openTask);
         row.addEventListener('keydown', event => {
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openTask(); }
         });
         const actual = actualSpans.get(item.id) ?? { state: 'unknown' };
         const label = node('div', 'requirement-timeline-label');
-        label.append(node('b', null, item.title || '未命名工单'), node('span', 'gantt-estimate-label', timelineEstimateText(item)), node('span', 'gantt-actual-label ' + (actual.state === 'not_started' ? 'is-pending' : actual.state === 'unknown' ? 'is-unknown' : 'is-active'), timelineActualText(actual)));
+        const taskTitle = node('div', 'timeline-task-title');
+        const taskName = node('b', null, item.title || '未命名工单');
+        if (item.kind === 'professional' && requirement.rules?.foundation?.value?.includes(item.functionName)) {
+          const star = node('span', 'foundation-task-star', '★');
+          star.title = '基础流程任务';
+          star.setAttribute('aria-label', '基础流程任务');
+          taskTitle.append(star);
+        }
+        taskTitle.append(taskName);
+        label.append(taskTitle, node('span', 'gantt-estimate-label', timelineEstimateText(item)), node('span', 'gantt-actual-label ' + (actual.state === 'not_started' ? 'is-pending' : actual.state === 'unknown' ? 'is-unknown' : 'is-active'), timelineActualText(actual)));
         const track = node('div', 'requirement-track');
         const itemDays = requirementCalendar(item.plannedStartAt, item.plannedDueAt);
         const startIndex = days.findIndex(day => day.key === itemDays[0]?.key);
@@ -2465,6 +2514,9 @@ function renderHistory(view) {
 }
 
 function showLogin(message) {
+  state.taskDrawer?.remove();
+  state.taskDrawer = null;
+  state.versionTaskContext = null;
   state.actor = null;
   $('boot').hidden = true;
   $('app').hidden = true;
