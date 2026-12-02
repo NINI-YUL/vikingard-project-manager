@@ -1,0 +1,984 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>配置库 · 版本与规则 · 版本范围（界面与交互优化版）</title>
+<style>
+:root{
+  --primary:#3b5bfd; --primary-d:#2f49d1; --primary-l:#eef1ff;
+  --bg:#f4f6fb; --card:#ffffff; --line:#e6e9f0; --line-2:#f0f2f7;
+  --t1:#1b2333; --t2:#5a6479; --t3:#8b94a8;
+  --ok:#12b76a; --ok-l:#e7f8f0;
+  --warn:#f79009; --warn-l:#fef4e6;
+  --danger:#f04438; --danger-l:#feecf0;
+  --info:#0ea5e9; --info-l:#e6f6fe;
+  --purple:#7a5af8; --purple-l:#f0ecff;
+  --r:10px; --sh:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.06);
+  --sh-lg:0 12px 32px rgba(16,24,40,.16);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;font-size:13px;line-height:1.55;color:var(--t1);background:var(--bg);-webkit-font-smoothing:antialiased}
+button{font-family:inherit;cursor:pointer}
+input,select,textarea{font-family:inherit}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:#d3d8e3;border-radius:8px}
+::-webkit-scrollbar-thumb:hover{background:#b9c0d0}
+
+/* ---------- 顶栏 ---------- */
+.top{height:54px;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 18px;position:sticky;top:0;z-index:60}
+.brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:15px}
+.brand .mk{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#3b5bfd,#7a5af8);color:#fff;display:flex;align-items:center;justify-content:center;font-size:14px}
+.brand .beta{background:var(--primary-l);color:var(--primary);font-size:10px;font-weight:600;padding:1px 7px;border-radius:20px}
+.topnav{display:flex;gap:2px;margin-left:26px}
+.topnav a{padding:7px 13px;border-radius:8px;color:var(--t2);font-size:13px;cursor:pointer;display:flex;align-items:center;gap:6px}
+.topnav a:hover{background:var(--line-2);color:var(--t1)}
+.topnav a.on{background:var(--primary-l);color:var(--primary);font-weight:600}
+.topnav a .nb{background:var(--danger);color:#fff;font-size:10px;font-weight:700;padding:0 5px;border-radius:20px;line-height:15px}
+.top-right{margin-left:auto;display:flex;align-items:center;gap:12px}
+.me{display:flex;align-items:center;gap:8px}
+.me .av{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,#3b5bfd,#0ea5e9);color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700}
+.me .nm{font-size:12px;color:var(--t2)}
+
+/* ---------- 布局 ---------- */
+.wrap{display:flex;min-height:calc(100vh - 54px);align-items:stretch}
+.side{width:236px;flex:0 0 236px;background:var(--card);border-right:1px solid var(--line);padding:14px 0 40px;position:sticky;top:54px;height:calc(100vh - 54px);overflow-y:auto}
+.side .grp{font-size:10.5px;font-weight:700;color:var(--t3);text-transform:uppercase;letter-spacing:.08em;padding:16px 20px 6px}
+.side .it{display:flex;align-items:flex-start;gap:10px;padding:10px 20px;color:var(--t2);cursor:pointer;font-size:13px;user-select:none;text-align:left;width:100%;background:none;border:none;border-left:3px solid transparent}
+.side .it:hover{background:var(--line-2);color:var(--t1)}
+.side .it.on{background:var(--primary-l);color:var(--primary);font-weight:600;border-left-color:var(--primary)}
+.side .it .g{font-size:15px;line-height:1.3;flex:0 0 18px;text-align:center}
+.side .it .tx b{display:block;font-size:13px;font-weight:600}
+.side .it .tx small{display:block;font-size:11px;color:var(--t3);font-weight:400;line-height:1.5;margin-top:1px}
+.side .it.on .tx small{color:#6d84f5}
+.side .demo{margin:12px 14px 0;padding:10px 12px;border:1px dashed var(--line);border-radius:9px;font-size:11px;color:var(--t3);line-height:1.65;background:#fafbfe}
+.main{flex:1;min-width:0;padding:22px 26px 70px;max-width:1480px}
+
+/* ---------- 页头 ---------- */
+.phead{display:flex;align-items:flex-start;gap:16px;margin-bottom:16px}
+.phead h1{font-size:20px;font-weight:700;letter-spacing:-.01em}
+.phead .sub{color:var(--t2);font-size:12.5px;margin-top:4px;max-width:860px;line-height:1.65}
+.phead .acts{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border:1px solid var(--line);background:#fff;color:var(--t1);border-radius:8px;font-size:12.5px;font-weight:500;transition:.14s;white-space:nowrap}
+.btn:hover{border-color:#c9d0de;background:#fafbfe}
+.btn.pri{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.pri:hover{background:var(--primary-d);border-color:var(--primary-d)}
+.btn.dan{color:var(--danger);border-color:#f7c8c3;background:#fff}
+.btn.dan:hover{background:var(--danger-l)}
+.btn.gho{border-color:transparent;background:transparent;color:var(--t2)}
+.btn.gho:hover{background:var(--line-2);color:var(--t1)}
+.btn.sm{padding:5px 11px;font-size:11.5px;border-radius:7px}
+.btn.xs{padding:3px 9px;font-size:11px;border-radius:6px}
+.btn:disabled{opacity:.42;cursor:not-allowed}
+.btn.pri:disabled:hover{background:var(--primary)}
+.btn[aria-expanded="true"]{color:var(--primary);background:var(--primary-l);border-color:#ccd6fe}
+.acthint{flex-basis:100%;text-align:right;font-size:11.5px;color:var(--t3)}
+.feedback{flex-basis:100%;text-align:right;font-size:11.5px;color:var(--ok);font-weight:650}
+.feedback:empty{display:none}
+
+/* ---------- 标签 / 卡片 / 表格 ---------- */
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:16px;overflow-x:auto}
+.tabs button{border:none;background:none;padding:9px 15px;font-size:12.5px;color:var(--t2);border-bottom:2px solid transparent;font-weight:500;white-space:nowrap;display:flex;align-items:center;gap:6px}
+.tabs button:hover{color:var(--t1)}
+.tabs button.on{color:var(--primary);border-bottom-color:var(--primary);font-weight:600}
+.tabs button .cnt{background:var(--line-2);color:var(--t3);font-size:10px;font-weight:700;padding:0 6px;border-radius:20px;line-height:15px}
+.tabs button.on .cnt{background:var(--primary);color:#fff}
+.tag{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap;line-height:1.65}
+.tag.pri{background:var(--primary-l);color:var(--primary)}
+.tag.ok{background:var(--ok-l);color:var(--ok)}
+.tag.warn{background:var(--warn-l);color:var(--warn)}
+.tag.dan{background:var(--danger-l);color:var(--danger)}
+.tag.info{background:var(--info-l);color:var(--info)}
+.tag.purple{background:var(--purple-l);color:var(--purple)}
+.tag.gray{background:var(--line-2);color:var(--t2)}
+.tag.dot::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor}
+.mono{font-family:"SF Mono",Consolas,"Liberation Mono",monospace;font-size:11.5px;color:var(--t2)}
+.muted{color:var(--t3)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);margin-bottom:16px}
+.card>.hd{padding:13px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.card>.hd .ic{width:26px;height:26px;border-radius:7px;background:var(--primary-l);color:var(--primary);display:flex;align-items:center;justify-content:center;font-size:14px;flex:0 0 26px}
+.card>.hd h3{font-size:13.5px;font-weight:650}
+.card>.hd .desc{font-size:11.5px;color:var(--t3)}
+.card>.hd .r{margin-left:auto;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.card>.bd{padding:18px}
+.card>.bd.tight{padding:0}
+table{width:100%;border-collapse:collapse}
+thead th{text-align:left;font-size:11px;font-weight:600;color:var(--t3);letter-spacing:.03em;padding:10px 14px;background:#fafbfe;border-bottom:1px solid var(--line);white-space:nowrap}
+tbody td{padding:11px 14px;border-bottom:1px solid var(--line-2);font-size:12.5px;vertical-align:top}
+tbody tr:hover td{background:#fafbfe}
+tbody tr:last-child td{border-bottom:none}
+.rowact{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+/* 表头列宽：把宽度留给需要说明的列 */
+.t-active{table-layout:fixed}
+.t-active th:nth-child(1){width:24%}
+.t-active th:nth-child(2){width:15%}
+.t-active th:nth-child(3){width:15%}
+.t-active th:nth-child(4){width:9%}
+.t-active th:nth-child(5){width:11%}
+.t-active th:nth-child(6){width:26%}
+.t-closed{table-layout:fixed}
+.t-closed th:nth-child(1){width:13%}
+.t-closed th:nth-child(2){width:12%}
+.t-closed th:nth-child(3){width:13%}
+.t-closed th:nth-child(4){width:12%}
+.t-closed th:nth-child(5){width:50%}
+.t-stopped{table-layout:fixed}
+.t-stopped th:nth-child(1){width:14%}
+.t-stopped th:nth-child(2){width:12%}
+.t-stopped th:nth-child(3){width:16%}
+.t-stopped th:nth-child(4){width:44%}
+.t-stopped th:nth-child(5){width:14%}
+.vname{font-weight:700;font-size:13px}
+.vmeta{font-size:11.5px;color:var(--t2);margin-top:3px;line-height:1.6}
+.vmeta b{color:var(--t1);font-weight:600}
+.vflag{display:inline-flex;align-items:center;gap:5px;margin-top:5px;padding:2px 8px;border-radius:6px;background:#fffdf8;border:1px solid #efe2c9;color:#8a5209;font-size:11px;font-weight:600;padding:1px 7px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:12px;margin-bottom:16px}
+.stat{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:var(--sh)}
+.stat .l{font-size:11.5px;color:var(--t2);display:flex;align-items:center;gap:6px}
+.stat .n{font-size:22px;font-weight:700;margin-top:5px;letter-spacing:-.02em}
+.stat .n.wn{color:var(--warn)}
+.stat .x{font-size:11px;color:var(--t3);margin-top:2px}
+.empty{text-align:center;padding:44px 20px;color:var(--t3)}
+.empty .e{font-size:30px;margin-bottom:8px;opacity:.6}
+.empty .t{font-size:13px;font-weight:600;color:var(--t2)}
+.empty .s{font-size:12px;margin-top:3px}
+.notice{position:relative;display:flex;flex-direction:column;gap:2px;padding:9px 13px;border-radius:8px;font-size:12px;line-height:1.65;margin-bottom:12px;background:#fff;border:1px solid var(--line);color:var(--t2)}
+.notice:before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:#c3cad8}
+.notice.info:before{background:#7fb4d8}
+.notice.pri:before{background:#93a4f5}
+.notice.warn{background:#fffdf8;border-color:#efe2c9}
+.notice.warn:before{background:var(--warn)}
+.notice.dan{background:#fff9f8;border-color:#f0d6d2}
+.notice.dan:before{background:var(--danger)}
+.notice .ni{display:none}
+.notice b{color:var(--t1);font-weight:650}
+.notice .nd{display:block;font-size:11.5px;color:var(--t3);margin-top:2px}
+.card>.bd .notice:last-child{margin-bottom:0}
+.swnote{font-size:11.5px;color:var(--t3);margin:-6px 0 13px;display:flex;gap:6px;align-items:baseline}
+.swnote:before{content:"↻";font-size:11px}
+.hr{height:1px;background:var(--line-2);margin:14px 0}
+
+/* ---------- 留存明细 ---------- */
+.ret{display:flex;flex-direction:column;gap:8px}
+.ret-main{font-weight:600}
+.ret-block{padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:#fafbfe}
+.ret-h{font-size:11px;font-weight:700;color:var(--t2);letter-spacing:.02em;margin-bottom:5px}
+.ret-item{font-size:11.5px;color:var(--t2);line-height:1.65;padding:3px 0;border-top:1px dashed var(--line)}
+.ret-item:first-child{border-top:none}
+.ret-item b{color:var(--t1)}
+.ret-item .muted{display:block}
+
+/* ---------- 影响预览 ---------- */
+.preview{background:#fff;border:1px solid var(--line);border-left:3px solid var(--primary);border-radius:var(--r);box-shadow:var(--sh);padding:16px 18px;margin-bottom:16px}
+.preview h2{font-size:14.5px;font-weight:650;margin-bottom:8px;display:flex;align-items:center;gap:7px}
+.preview p{font-size:12.5px;color:var(--t2);line-height:1.7;margin:6px 0}
+.preview .hint{display:block;margin-top:9px;font-size:11.5px;color:var(--t3)}
+
+/* ---------- 弹窗 ---------- */
+dialog.modal{margin:auto;border:none;padding:0;background:var(--card);color:var(--t1);border-radius:12px;width:660px;max-width:92vw;max-height:88vh;box-shadow:var(--sh-lg)}
+dialog.modal.wide{width:900px}
+dialog.modal.wide>.mh{padding:18px 28px}
+dialog.modal.wide>.mb{padding:22px 28px}
+dialog.modal.wide>.mf{padding:15px 28px}
+dialog.modal::backdrop{background:rgba(16,24,40,.45)}
+dialog.modal[open]{display:flex;flex-direction:column;animation:min .2s cubic-bezier(.2,.8,.3,1)}
+@keyframes min{from{transform:translateY(12px) scale(.99);opacity:0}to{transform:none;opacity:1}}
+dialog.modal>.mh{padding:17px 24px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;gap:10px;flex:0 0 auto}
+dialog.modal>.mh .tt{flex:1;min-width:0}
+dialog.modal>.mh h3{font-size:15px;font-weight:650}
+dialog.modal>.mh .note{font-size:11.5px;color:var(--t3);margin-top:3px;line-height:1.6}
+dialog.modal>.mh .x{border:none;background:none;font-size:20px;color:var(--t3);line-height:1;padding:2px 7px;border-radius:6px;flex:0 0 auto}
+dialog.modal>.mh .x:hover{background:var(--line-2);color:var(--t1)}
+dialog.modal>.mb{padding:20px 24px;overflow-y:auto;flex:1 1 auto}
+dialog.modal>.mf{padding:14px 24px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px;flex:0 0 auto;flex-wrap:wrap}
+dialog.modal>.mf .lf{margin-right:auto;font-size:11.5px;color:var(--t3);align-self:center}
+.field{margin-bottom:14px}
+.field>label{display:block;font-size:12px;color:var(--t2);margin-bottom:6px;font-weight:600}
+.field>label .req{color:var(--danger);margin-left:2px}
+.inp,select.inp,textarea.inp{width:100%;padding:8px 11px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;color:var(--t1);background:#fff;transition:.14s}
+.inp:focus,select.inp:focus,textarea.inp:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgba(59,91,253,.12)}
+select.inp{appearance:none;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b94a8' stroke-width='2.5'><path d='M6 9l6 6 6-6'/></svg>");background-repeat:no-repeat;background-position:right 10px center;padding-right:28px}
+.hint{font-size:11.5px;color:var(--t3);margin-top:5px;line-height:1.6}
+.cbx{display:flex;align-items:flex-start;gap:8px;cursor:pointer;user-select:none;font-size:12.5px;line-height:1.6;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:#fff;margin-bottom:10px}
+.cbx:hover{border-color:#c9d0de}
+.cbx input{width:15px;height:15px;accent-color:var(--primary);cursor:pointer;margin-top:2px;flex:0 0 auto}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;background:var(--line-2);border-radius:9px;padding:3px;margin-bottom:14px}
+.seg button{border:none;background:none;padding:9px 8px;border-radius:7px;font-size:12px;color:var(--t2);font-weight:500;line-height:1.4}
+.seg button:hover{color:var(--t1)}
+.seg button.on{background:#fff;color:var(--primary);font-weight:650;box-shadow:var(--sh)}
+.kv{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--line-2);font-size:12.5px}
+.kv:last-child{border-bottom:none}
+.kv .k{color:var(--t2);flex:0 0 132px}
+.kv .v{color:var(--t1);font-weight:600;text-align:right;flex:1;overflow-wrap:anywhere}
+.pk{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;align-items:start}
+@media(max-width:860px){.pk{grid-template-columns:1fr}}
+.cand{display:flex;justify-content:space-between;align-items:center;gap:14px;width:100%;min-height:56px;padding:10px 12px;text-align:left;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--t1);margin-bottom:8px}
+.cand:hover{border-color:#93abea;background:#f7f9ff}
+.cand.on{border-color:var(--primary);background:var(--primary-l);box-shadow:0 0 0 3px rgba(59,91,253,.1)}
+.cand b{display:block;font-size:13px}
+.cand small{display:block;font-size:11px;color:var(--t3);margin-top:3px;line-height:1.55}
+.cand .rt{flex:0 0 auto;text-align:right;font-size:11.5px;color:var(--t2)}
+.cand[hidden]{display:none}
+.candlist{max-height:268px;overflow:auto;padding-right:2px}
+.mini3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.mini3>div{padding:11px 12px;border:1px solid var(--line);border-radius:8px;background:#fafbfe;min-width:0}
+.mini3 .l{font-size:11px;color:var(--t2)}
+.mini3 .n{font-size:14px;font-weight:700;margin-top:3px;overflow-wrap:anywhere}
+.mini3 .x{font-size:10.5px;color:var(--t3);margin-top:2px}
+.pvbox{border:1px solid var(--line);border-radius:10px;padding:2px 12px;background:#fafbfe;margin-bottom:10px}
+.sec-t{font-size:12px;font-weight:700;color:var(--t1);margin:18px 0 10px;display:flex;align-items:center;gap:7px}
+.sec-t:first-child{margin-top:0}
+.sec-t .cnt{background:var(--line-2);color:var(--t3);font-size:10px;font-weight:700;padding:0 6px;border-radius:20px;line-height:15px}
+.legacy{border:1px solid var(--line);border-radius:8px;padding:13px 15px;margin-bottom:10px;background:#fff}
+.legacy .lh{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline}
+.legacy .lh b{font-size:12.5px}
+.legacy .note2{font-size:11.5px;color:var(--t2);margin-top:3px}
+.legacy .grid2{margin:9px 0 0;margin-bottom:0}
+.blk{border:1px solid var(--line);border-radius:8px;padding:13px 15px;margin-bottom:10px;background:#fff}
+.blk.crit{border-color:#e5b598;background:#fffaf6}
+.blk>b{display:block;font-size:12.5px}
+.blk .note2{display:block;font-size:11.5px;color:var(--t2);margin:4px 0 0;line-height:1.65}
+
+/* ---------- 变更记录 ---------- */
+.audit{max-height:280px;overflow:auto}
+.audit td{font-size:11.5px;line-height:1.7}
+.audit td:first-child{width:22px;color:var(--t3)}
+
+.fillbar{display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--t2);background:#fafbfe;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin-bottom:13px}
+.fillbar .n{font-weight:700;color:var(--t1);font-variant-numeric:tabular-nums}
+.fillbar .bar{flex:1;height:5px;border-radius:4px;background:var(--line-2);overflow:hidden;min-width:70px}
+.fillbar .bar i{display:block;height:100%;background:var(--ok);border-radius:4px;transition:width .2s}
+.fillbar.done .n{color:var(--ok)}
+.inp.err,select.inp.err,textarea.inp.err{border-color:var(--danger);background:#fff9f8}
+.cbx.err{border-color:var(--danger);background:#fff9f8}
+.retdet{margin-top:8px}
+.retdet>summary{cursor:pointer;font-size:11.5px;color:var(--primary);font-weight:600;list-style:none;display:inline-flex;align-items:center;gap:5px;user-select:none}
+.retdet>summary::-webkit-details-marker{display:none}
+.retdet>summary:before{content:"\25B8";font-size:10px}
+.retdet[open]>summary:before{content:"\25BE"}
+.retdet .ret{margin-top:8px}
+
+/* ---------- toast ---------- */
+.toast{position:fixed;top:66px;right:22px;z-index:300;display:flex;flex-direction:column;gap:8px}
+.toast .t{background:#fff;border-left:4px solid var(--ok);border-radius:9px;box-shadow:var(--sh-lg);padding:11px 16px;min-width:250px;max-width:400px;display:flex;gap:10px;align-items:flex-start;animation:tin .26s cubic-bezier(.2,.8,.3,1)}
+.toast .t.info{border-left-color:var(--info)}
+.toast .t.warn{border-left-color:var(--warn)}
+.toast .t.dan{border-left-color:var(--danger)}
+.toast .t .ti{font-size:15px;line-height:1.3}
+.toast .t .tt{font-size:12.5px;font-weight:600}
+.toast .t .td{font-size:11.5px;color:var(--t2);margin-top:2px;line-height:1.6}
+@keyframes tin{from{transform:translateX(26px);opacity:0}to{transform:none;opacity:1}}
+@media(max-width:900px){.side{display:none}.main{padding:18px 14px 70px}.grid2,.seg{grid-template-columns:1fr}.topnav{display:none}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><span class="mk">配</span>项目配置库 <span class="beta">原型优化版</span></div>
+  <nav class="topnav">
+    <a data-nav>行动中心</a>
+    <a data-nav>异常与审计 <span class="nb">6</span></a>
+    <a data-nav>人力参与度</a>
+    <a data-nav>历史查询</a>
+    <a class="on">配置库</a>
+  </nav>
+  <div class="top-right"><div class="me"><span class="av">管</span><span class="nm">系统管理员</span></div></div>
+</header>
+
+<div class="wrap">
+  <aside class="side">
+    <div class="grp">配置工作区</div>
+    <div id="rail"></div>
+    <div class="demo">同步失败、投递失败的处理过程与审计记录留在主导航「异常与审计」。配置库只维护规则与映射。所有数据均为原型示例。</div>
+  </aside>
+  <main class="main" id="main"></main>
+</div>
+
+<div id="layer"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* =========================================================
+   配置库 · 版本与规则 · 版本范围
+   界面与交互按「配置库设计语言」重做；功能与原原型完全一致：
+   - 版本管理（首次同步 / 恢复同步 / 结束管理 / 移除）
+   - 完结版本、停止纳入记录、恢复纳入
+   - 选择版本、移除确认、结束管理（三种方式）、恢复纳入 四个弹窗
+   - 影响预览、草稿、演示发布、变更记录
+   数据仅存于内存，刷新即还原。
+========================================================= */
+
+const cfgTbCandidates=[
+  {name:"V1.8.0",dates:"2026-08-20 → 2026-09-30",current:"待重新读取",requirements:"范围待核对"},
+  {name:"V1.9.0",dates:"2026-10-01 → 2026-11-15",current:"34 张",requirements:"3 个核心需求"},
+  {name:"V1.9.0-hotfix-1",dates:"2026-10-10 → 2026-10-12",current:"6 张",requirements:"1 个优化需求"},
+  {name:"V1.9.0-hotfix-2",dates:"2026-10-13 → 2026-10-15",current:"4 张",requirements:"1 个优化需求"}
+];
+const cfgLegacyItems={"V1.8.0":[
+  {name:"服务端联调",taskId:"TB-2219",originalOwner:"周岚"},
+  {name:"商城埋点补充",originalOwner:"林舟"},
+  {name:"跨服压测方案",originalOwner:"周岚"}
+]};
+const cfgClosureItems={"V1.8.0":{
+  critical:{name:"版本范围与未完成工单清单完整性待核对",impact:"影响结束范围和遗留工单清单可信度；不得以留存代替核实。"},
+  risks:[{name:"服务端联调阻塞",impact:"影响遗留联调工作；需后续协调。"}],
+  anomalies:[{name:"历史开发历时缺口",impact:"受影响的历史开发历时不可计算，不填零。"}]
+}};
+
+const S={cfg:{
+  space:"version",tab:"scope",version:"V1.8.0",requirement:"公会跨服战",scope:"version",
+  preview:false,draft:false,overrides:{"公会跨服战":true},mapped:false,enabled:true,
+  candidate:null,searchQuery:"",modal:null,endVersion:null,removeVersion:null,resumeVersion:null,
+  endMode:"release",feedback:null,
+  activeVersions:[{name:"V1.8.0",syncStart:"2026-08-20 10:00",snapshot:"已补齐当前工单",tbStatus:"已结束",hasManagementData:true}],
+  closedVersions:[{name:"V1.7.5",outcome:"已上线结束",archived:true,actualDate:"演示历史数据",decision:"已留存事实"}],
+  stoppedVersions:[],
+  audit:[]
+}};
+const SPACES={version:{ic:"📦",title:"版本与规则",sub:"版本范围、三级规则和工作日历",tabs:[["scope","版本范围"],["rules","规则设置"],["calendar","工作日历"]]},
+  people:{ic:"👥",title:"人员与通知",sub:"确认身份后再判断业务角色和通知对象",tabs:[["identity","身份映射"],["roles","业务角色"],["notice","通知对象"]]},
+  status:{ic:"🔀",title:"状态语义",sub:"按 Teambition 项目和工作流维护原始状态映射",tabs:[["mapping","状态映射"],["impact","影响与恢复"]]}};
+
+/* ---------------- 工具 ---------------- */
+const $=s=>document.querySelector(s);
+const esc=v=>String(v===null||v===undefined?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const stamp=()=>new Date().toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false});
+const candOf=n=>cfgTbCandidates.find(v=>v.name===n);
+function toast(title,desc,kind){const box=$("#toast");const el=document.createElement("div");
+  el.className="t "+(kind||"ok");
+  el.innerHTML='<span class="ti">'+(kind==="warn"?"⚠":kind==="dan"?"🛑":kind==="info"?"ℹ":"✓")+'</span><div><div class="tt">'+esc(title)+'</div>'+(desc?'<div class="td">'+esc(desc)+'</div>':"")+'</div>';
+  box.appendChild(el);const id=el;
+  setTimeout(()=>{id.style.transition="opacity .25s,transform .25s";id.style.opacity="0";id.style.transform="translateX(20px)";setTimeout(()=>id.remove(),260)},3600);
+}
+function sysState(v){
+  if(v.pendingResumeSync)return{t:"待恢复同步",c:"warn"};
+  if(v.hasManagementData===false)return{t:"待首次同步",c:"warn"};
+  if(v.tbStatus==="已结束")return{t:"待确认上线",c:"warn"};
+  return{t:"活跃",c:"ok"};
+}
+
+/* ---------------- 弹窗 ---------------- */
+function openModal(html,w){const L=$("#layer");L.innerHTML='<dialog class="modal'+(w?" wide":"")+'">'+html+"</dialog>";const d=L.querySelector("dialog");d.showModal();return d}
+function closeModal(){const d=$("#layer dialog");if(d)d.close();}
+function mh(title,note){return '<div class="mh"><div class="tt"><h3>'+esc(title)+'</h3><div class="note">'+esc(note)+'</div></div><button type="button" class="x" data-x aria-label="关闭">×</button></div>'}
+
+/* =========================================================
+   渲染 · 左轨
+========================================================= */
+function renderRail(){
+  $("#rail").innerHTML=Object.entries(SPACES).map(([k,x])=>
+    '<button class="it '+(S.cfg.space===k?"on":"")+'" data-space="'+k+'"><span class="g">'+x.ic+'</span><span class="tx"><b>'+x.title+'</b><small>'+x.sub+'</small></span></button>'
+  ).join("");
+}
+
+/* =========================================================
+   渲染 · 主区
+========================================================= */
+function render(){
+  renderRail();
+  const c=S.cfg,sp=SPACES[c.space];
+  const tabs=sp.tabs.map(([k,l])=>{
+    let cnt="";
+    if(c.space==="version"&&k==="scope")cnt='<span class="cnt">'+c.activeVersions.length+"</span>";
+    return '<button class="'+(c.tab===k?"on":"")+'" data-tab="'+k+'">'+l+cnt+"</button>";
+  }).join("");
+
+  $("#main").innerHTML=
+    '<div class="phead"><div><h1>'+sp.title+'</h1><div class="sub">'+sp.sub+' · 配置库只维护配置；同步、投递失败的处理过程与审计记录在主导航「异常与审计」查看。</div></div>'+
+      '<div class="acts">'+
+        '<span class="tag '+(c.draft?"warn":"ok")+' dot">'+(c.draft?"有演示草稿":"已发布演示值")+'</span>'+
+        '<button class="btn sm" data-act="history">变更记录</button>'+
+        '<button class="btn sm" data-act="preview" aria-expanded="'+c.preview+'">影响预览</button>'+
+        '<button class="btn sm" data-act="draft">保存草稿</button>'+
+        '<button class="btn sm pri" data-act="publish"'+(c.draft?"":" disabled")+'>演示发布</button>'+
+        (c.draft?'':'<span class="acthint">保存草稿后可发布</span>')+
+        '<span class="feedback">'+esc(c.feedback?c.feedback.text:"")+'</span>'+
+      '</div></div>'+
+    '<div class="tabs">'+tabs+'</div>'+
+    (c.preview?previewPanel():"")+
+    bodyOf()+
+    auditCard();
+  syncDialog();
+  bind();
+  updateProgress();
+}
+
+function bodyOf(){
+  const c=S.cfg;
+  if(c.space!=="version")return placeholder(SPACES[c.space].title);
+  if(c.tab==="scope")return scopePage();
+  return placeholder(SPACES.version.tabs.find(t=>t[0]===c.tab)[1]);
+}
+function placeholder(name){
+  return '<div class="card"><div class="bd"><div class="empty"><div class="e">🧩</div><div class="t">「'+esc(name)+'」未在本页重做</div><div class="s">本页只优化「版本与规则 · 版本范围」的界面与交互，功能与原原型一致，其余页签沿用原原型。</div></div></div></div>';
+}
+
+/* ---------------- 影响预览 ---------------- */
+function previewPanel(){
+  const c=S.cfg,candidate=candOf(c.candidate);
+  if(c.space==="version"&&c.tab==="scope"&&candidate)
+    return '<div class="preview" id="impact-preview"><h2>🔍 启用预览 · '+esc(candidate.name)+'</h2>'+
+      '<p>当前 TB 工单：'+esc(candidate.current)+' · '+esc(candidate.requirements)+'（演示数据）；确认启用时补齐这些工单的当前结构、字段与状态，从同步起点继续跟踪后续变更。</p>'+
+      '<p>启用前状态变化与处理过程不自动追溯；缺少可信历史的历时或时间线保持未知，不能填零或推测。</p>'+
+      '<span class="hint">演示预览，不会执行真实同步、通知或历史重算。正式流程须先复核版本负责人、同步范围、规则覆盖与待配置问题。</span></div>';
+  const subject=c.space==="version"?c.version+" · "+(c.tab==="rules"?(c.scope==="requirement"?c.requirement:"规则"):"范围或日历"):c.space==="people"?"人员与通知":"Vikingard 正式研发 · 核心专业子单工作流";
+  return '<div class="preview" id="impact-preview"><h2>🔍 发布影响预览 · '+esc(subject)+'</h2>'+
+    '<p>变更范围：'+(c.space==="version"?"只影响当前选中的配置层级及其继承对象；需求覆盖发布前需版本负责人复核。":c.space==="people"?"仅影响后续通知匹配；已发消息不追发或撤回。":"状态未映射对象在重新同步、计算或校验成功前仍保留异常。")+'</p>'+
+    '<span class="hint">演示预览，不会执行真实同步、通知或历史重算。</span></div>';
+}
+
+/* =========================================================
+   版本范围
+========================================================= */
+function scopePage(){
+  const c=S.cfg;
+  const needSync=c.activeVersions.filter(v=>v.hasManagementData===false||v.pendingResumeSync).length;
+  return '<div class="stats">'+
+      stat("纳入日常管理",c.activeVersions.length+" 个","点击右上「选择版本」增删")+
+      stat("待首次 / 恢复同步",needSync+" 个",needSync?"需先补齐当前工单快照":"当前无需处理",needSync?"wn":"")+
+      stat("完结版本",c.closedVersions.length+" 个","已结束管理，留存数据可用于历史查询")+
+      stat("停止纳入",c.stoppedVersions.length+" 个","误选版本，数据保留不计入统计",c.stoppedVersions.length?"wn":"")+
+    '</div>'+
+    activeCard()+
+    closedCard()+
+    (c.stoppedVersions.length?stoppedCard():"")+
+    '<div class="notice pri"><span class="ni">💡</span><div>选入日常管理与选入历史留档是<b>两个独立决定</b>；计划截止时间不会自动结束版本。</div></div>';
+}
+function stat(l,n,x,cls){
+  return '<div class="stat"><div class="l">'+esc(l)+'</div><div class="n'+(cls?" "+cls:"")+'">'+esc(n)+'</div><div class="x">'+esc(x)+'</div></div>';
+}
+
+/* ---------------- 版本管理 ---------------- */
+function activeCard(){
+  const c=S.cfg;
+  const rows=c.activeVersions.map(v=>{
+    const st=sysState(v),cd=candOf(v.name);
+    const acts=[];
+    if(v.hasManagementData===false)acts.push('<button class="btn xs pri" data-sync="'+esc(v.name)+'">模拟首次同步</button>');
+    else{
+      if(v.pendingResumeSync)acts.push('<button class="btn xs pri" data-sync="'+esc(v.name)+'">模拟恢复同步</button>');
+      acts.push('<button class="btn xs" data-end="'+esc(v.name)+'">结束管理</button>');
+    }
+    const canRemove=v.hasManagementData===false;
+    acts.push('<button class="btn xs gho" data-remove="'+esc(v.name)+'"'+(canRemove?' title="尚无管理数据，可以移除"':' disabled title="已有管理数据，不可移除；误选请在结束管理中选择停止纳入"')+'>移除</button>');
+    return '<tr>'+
+      '<td><div class="vname">'+esc(v.name)+'</div>'+
+        '<div class="vmeta">同步起点 <b>'+esc(v.syncStart)+'</b> · 快照 '+esc(v.snapshot)+'</div>'+
+        (v.interruption?'<div class="vflag">⚑ 跟踪中断 '+esc(v.interruption.start)+' → '+esc(v.interruption.end)+' · 中断期间不补造过程</div>':"")+
+      '</td>'+
+      '<td class="mono">'+esc(cd?cd.dates:"2026-08-20 → 2026-09-30")+'</td>'+
+      '<td>'+(cd?'<b>'+esc(cd.current)+'</b> · '+esc(cd.requirements):'<span class="muted">待重新核对</span>')+
+        '<div class="muted" style="font-size:11px;margin-top:2px">演示数量，正式以 TB 读取结果为准</div></td>'+
+      '<td>'+(v.tbStatus?'<span class="tag gray">'+esc(v.tbStatus)+'</span>':'<span class="tag gray">进行中</span>')+'</td>'+
+      '<td><span class="tag '+st.c+' dot">'+st.t+'</span></td>'+
+      '<td><div class="rowact">'+acts.join("")+'</div></td>'+
+    '</tr>';
+  }).join("")||'<tr><td colspan="6"><div class="empty" style="padding:26px"><div class="e">📦</div><div class="t">暂无活跃版本</div><div class="s">点击右上「选择版本」纳入一个 Teambition 版本</div></div></td></tr>';
+
+  return '<div class="card">'+
+    '<div class="hd"><span class="ic">📦</span><h3>纳入管理的版本</h3><span class="desc">是否纳入管理、同步起点与版本状态</span>'+
+      '<div class="r"><button class="btn pri sm" data-open-select>＋ 选择版本</button></div></div>'+
+    '<div class="bd">'+
+      '<div class="notice pri"><span class="ni">ℹ</span><div>启用前会展示<b>同步起点、覆盖数量与预计影响对象</b>；结束版本停止常规同步、采集和通知，<b>已留存数据仍可用于历史查询</b>。</div></div>'+
+      '<table class="t-active"><thead><tr><th>TB 版本</th><th>计划起止</th><th>影响范围</th><th>TB 状态</th><th>本系统状态</th><th>操作</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+    '</div>'+
+    '<div class="bd" style="border-top:1px solid var(--line-2)"><div class="notice info" style="margin:0"><span class="ni">🛡</span><div><div>误选且尚无管理数据可<b>移除</b>；已有数据的误选版本在<b>结束管理</b>中选择「停止纳入」并保留事实。</div><div class="nd">TB 状态或计划截止不自动结束管理。</div></div></div></div>'+
+  '</div>';
+}
+
+/* ---------------- 完结版本 ---------------- */
+function closedCard(){
+  const c=S.cfg;
+  const rows=c.closedVersions.map(v=>{
+    const parts=[],det=[];
+    parts.push('<div class="ret-main">'+esc(v.decision||"操作记录已保留")+'</div>');
+    if(v.legacyItems&&v.legacyItems.length){
+      det.push('<div class="ret-block"><div class="ret-h">遗留工单 · 逐项确认（'+v.legacyItems.length+' 张）</div>'+
+        v.legacyItems.map(it=>'<div class="ret-item"><b>'+esc(it.name)+'</b>'+(it.taskId?' <span class="mono">'+esc(it.taskId)+'</span>':' <span class="muted">任务 ID 待核对</span>')+
+        '<span class="muted">当前执行者 '+esc(it.originalOwner||"—")+' · 后续负责人 '+esc(it.owner||"—")+' · '+esc(it.plan||"—")+' · 实际完成时间保持空白</span></div>').join("")+'</div>');
+    }
+    if(v.closureReview){
+      const cr=v.closureReview;
+      det.push('<div class="ret-block"><div class="ret-h">关键事实核实依据（演示）</div>'+
+        '<div class="ret-item"><b>'+esc(cr.critical.name)+'</b><span class="muted">核实依据：'+esc(cr.critical.evidence)+' · 人工确认：'+(cr.critical.verified?"已确认":"未确认")+'</span></div></div>');
+      if(cr.risks&&cr.risks.length)det.push('<div class="ret-block"><div class="ret-h">未解决业务风险 · 后续安排</div>'+
+        cr.risks.map(r=>'<div class="ret-item"><b>'+esc(r.name)+'</b><span class="muted">'+esc(r.owner)+' · '+esc(r.plan)+'</span></div>').join("")+'</div>');
+      if(cr.anomalies&&cr.anomalies.length)det.push('<div class="ret-block"><div class="ret-h">其他数据异常 · 影响与处理安排</div>'+
+        cr.anomalies.map(a=>'<div class="ret-item"><b>'+esc(a.name)+'</b><span class="muted">'+esc(a.impact)+' · '+esc(a.owner)+' · '+esc(a.plan)+' · 受影响历史指标：'+esc(a.historicalMetric)+'</span></div>').join("")+'</div>');
+    }
+    if(det.length)parts.push('<details class="retdet"><summary>展开留存明细 · '+det.length+' 组</summary><div class="ret">'+det.join("")+'</div></details>');
+    if(v.reason)parts.push('<div class="ret-item" style="border:none;padding:0"><span class="muted">原因：'+esc(v.reason)+'</span></div>');
+    if(v.confirmedAt)parts.push('<div class="ret-item" style="border:none;padding:0"><span class="muted">管理员演示确认 · '+esc(v.confirmedAt)+'</span></div>');
+    return '<tr>'+
+      '<td><div class="vname">'+esc(v.name)+'</div></td>'+
+      '<td><span class="tag '+(v.outcome==="已上线结束"?"ok":"gray")+'">'+esc(v.outcome)+'</span></td>'+
+      '<td class="mono">'+esc(v.actualDate||"—")+'</td>'+
+      '<td>'+(v.outcome==="已上线结束"&&v.archived?'<span class="tag pri">已选入留档</span>':'<span class="tag gray">不纳入</span>')+'</td>'+
+      '<td><div class="ret">'+parts.join("")+'</div></td>'+
+    '</tr>';
+  }).join("")||'<tr><td colspan="5"><div class="empty" style="padding:26px"><div class="e">🏁</div><div class="t">暂无完结版本</div><div class="s">结束管理后，版本会出现在这里</div></div></td></tr>';
+
+  return '<div class="card">'+
+    '<div class="hd"><span class="ic">🏁</span><h3>完结版本</h3><span class="desc">已结束管理；已留存数据仍可用于历史查询</span></div>'+
+    '<div class="bd tight"><table class="t-closed"><thead><tr><th>TB 版本</th><th>结束结果</th><th>实际上线时间</th><th>历史统计</th><th>留存处理与确认</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+    '<div class="bd" style="border-top:1px solid var(--line-2)"><div class="notice info" style="margin:0"><span class="ni">🛡</span><div><div>未上线终止的版本<b>不进入已上线历史指标</b>；取消留档也不会删除已留存的版本事实。</div><div class="nd">独立历史看板仍使用固定演示数据，不随此处操作重算。</div></div></div></div>'+
+  '</div>';
+}
+
+/* ---------------- 停止纳入 ---------------- */
+function stoppedCard(){
+  const c=S.cfg;
+  const rows=c.stoppedVersions.map(v=>
+    '<tr>'+
+      '<td><div class="vname">'+esc(v.name)+'</div></td>'+
+      '<td>'+(v.resumedAt?'<span class="tag ok">已恢复纳入</span>':'<span class="tag gray">误选，停止纳入</span>')+'</td>'+
+      '<td><div class="mono">停止 '+esc(v.stoppedAt)+'</div>'+(v.resumedAt?'<div class="mono" style="margin-top:3px">恢复 '+esc(v.resumedAt)+'</div>':"")+'</td>'+
+      '<td><div>'+esc(v.reason)+'</div>'+
+        '<div class="muted" style="font-size:11.5px;margin-top:4px">原同步起点 '+esc(v.previousSyncStart)+' · 原快照 '+esc(v.previousSnapshot)+'；已采集数据与操作记录保留</div>'+
+        (v.resumedAt?'<div class="muted" style="font-size:11.5px;margin-top:4px">中断区间 '+esc(v.stoppedAt)+' → '+esc(v.resumedAt)+'；新起点 '+esc(v.resumedAt)+'。中断期间不推测、不重复统计。</div>'+
+          '<div class="muted" style="font-size:11.5px;margin-top:4px">恢复前复核（演示）：'+esc(v.reviewSummary)+'</div>'
+          :'<div class="muted" style="font-size:11.5px;margin-top:4px">停止纳入不计入完结版本或历史统计。</div>')+
+      '</td>'+
+      '<td>'+(v.resumedAt?'<span class="muted">已恢复</span>':'<button class="btn xs" data-resume="'+esc(v.name)+'">恢复纳入</button>')+'</td>'+
+    '</tr>').join("");
+
+  return '<div class="card">'+
+    '<div class="hd"><span class="ic">⏸</span><h3>停止纳入记录</h3><span class="desc">误选版本；数据保留，不计入统计</span></div>'+
+    '<div class="bd tight"><table class="t-stopped"><thead><tr><th>TB 版本</th><th>处理结果</th><th>停止 · 恢复时间</th><th>原因与留存</th><th>操作</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+    '<div class="bd" style="border-top:1px solid var(--line-2)"><div class="notice info" style="margin:0"><span class="ni">🛡</span><div><div>恢复由管理员<b>显式操作</b>；旧记录不删除，新起点之后按工单 ID 延续当前事实，<b>不重复创建或补造中断期过程</b>。</div></div></div></div>'+
+  '</div>';
+}
+
+/* ---------------- 变更记录 ---------------- */
+function auditCard(){
+  const c=S.cfg;
+  const rows=c.audit.map((a,i)=>'<tr><td class="mono">'+(c.audit.length-i)+'</td><td>'+esc(a)+'</td></tr>').join("");
+  return '<div class="card" id="audit-card">'+
+    '<div class="hd"><span class="ic">🧾</span><h3>本次会话变更</h3><span class="desc">演示数据，不连接 Teambition 或钉钉</span>'+
+      '<div class="r"><span class="tag gray">'+c.audit.length+' 条</span></div></div>'+
+    '<div class="bd tight">'+(c.audit.length?'<div class="audit"><table><tbody>'+rows+'</tbody></table></div>'
+      :'<div class="empty" style="padding:28px"><div class="e">🧾</div><div class="t">本次会话暂无配置变更</div><div class="s">正式系统应记录操作人、时间、前后值和原因；此处不持久化</div></div>')+'</div>'+
+  '</div>';
+}
+
+/* =========================================================
+   弹窗 · 选择版本
+========================================================= */
+function selectForm(){
+  const c=S.cfg;
+  const available=cfgTbCandidates.filter(v=>!c.activeVersions.some(a=>a.name===v.name)&&!c.closedVersions.some(a=>a.name===v.name)&&!c.stoppedVersions.some(a=>a.name===v.name));
+  const cd=candOf(c.candidate);
+  const list=available.length?available.map(v=>
+      '<button type="button" class="cand '+(c.candidate===v.name?"on":"")+'" data-cand="'+esc(v.name)+'" data-cand-row="'+esc(v.name)+'" aria-pressed="'+(c.candidate===v.name)+'">'+
+        '<span><b>'+esc(v.name)+'</b><small>'+esc(v.dates)+(v.name.indexOf("hotfix")>=0?" · 热更版本":"")+'</small></span>'+
+        '<span class="rt">'+esc(v.current)+'<br>'+esc(v.requirements)+'</span></button>').join("")
+    :'<div class="empty" style="padding:22px"><div class="e">🗂</div><div class="t">暂无未纳入的候选版本</div><div class="s">Teambition 中已读取到的版本都已在本系统中</div></div>';
+
+  const right=cd?'<div class="sec-t">🔍 启用预览</div>'+
+      '<div class="pvbox">'+
+        '<div class="kv"><span class="k">选择的版本</span><span class="v">'+esc(cd.name)+'</span></div>'+
+        '<div class="kv"><span class="k">同步起点</span><span class="v">启用确认时刻</span></div>'+
+        '<div class="kv"><span class="k">当前快照</span><span class="v">'+esc(cd.current)+'<div class="hint" style="font-weight:400;text-align:right">'+esc(cd.requirements)+' · 演示数量</div></span></div>'+
+        '<div class="kv"><span class="k">计划起止</span><span class="v" style="font-weight:500">'+esc(cd.dates)+'</span></div>'+
+      '</div>'+
+      '<div class="hint" style="margin:-8px 0 10px">版本负责人核对范围与规则覆盖；正式启用前须复核负责人、范围、规则与待配置问题。</div>'+
+      '<div class="notice pri" style="margin-bottom:0"><span class="ni">⚑</span><div><div>启用时补齐现有工单的当前结构、字段与状态；<b>启用前的流转与历时不自动追溯</b>。</div><div class="nd">正式启用前需复核负责人、范围、规则与待配置问题。</div></div></div>'
+    :'<div class="notice pri" style="margin-bottom:0"><span class="ni">ℹ</span><div><div>选择需要纳入日常管理的版本；<b>热更版本不会自动启用</b>。</div><div class="nd">从 Teambition 已有版本中选择 · 仅当前会话演示</div></div></div>';
+
+  return mh("选择版本","从 Teambition 已有版本中选择 · 仅当前会话演示")+
+    '<div class="mb"><div class="pk"><div>'+
+      '<div class="field"><label>搜索 Teambition 版本</label>'+
+        '<input class="inp" type="search" placeholder="版本名称或 ID" value="'+esc(c.searchQuery)+'" data-search>'+
+        '<div class="hint">共 '+available.length+' 个未纳入的候选版本</div></div>'+
+      '<div class="sec-t">候选版本 <span class="cnt">'+available.length+'</span></div>'+
+      '<div class="candlist">'+list+'</div>'+
+    '</div><div>'+right+'</div></div></div>'+
+    '<div class="mf"><span class="lf">原型不连接 Teambition；演示数据不落库</span>'+
+      '<button type="button" class="btn" data-x>取消</button>'+
+      '<button type="button" class="btn pri" data-act="activate"'+(cd?"":" disabled")+'>确认启用（演示）</button></div>';
+}
+
+/* =========================================================
+   弹窗 · 移除
+========================================================= */
+function removeForm(name){
+  return mh(name+" · 移除确认","退出本系统日常管理 · 不删除 Teambition 版本")+
+    '<form data-remove-form="'+esc(name)+'"><div class="mb">'+
+      '<div class="notice warn"><span class="ni">⚠</span><div><div>仅<b>尚未产生同步、反馈或通知数据</b>的误选版本可以移除。移除后该版本重新进入「选择版本」；再次启用会重新确定同步起点。</div><div class="nd">操作记录保留，不删除 Teambition 版本。</div></div></div>'+
+      '<div class="field"><label>移除原因 <span class="req">*</span></label>'+
+        '<textarea class="inp" name="reason" rows="3" required placeholder="例如：误选了不需要管理的版本"></textarea></div>'+
+    '</div><div class="mf"><button type="button" class="btn" data-x>取消</button>'+
+      '<button type="submit" class="btn dan">确认移除</button></div></form>';
+}
+
+/* =========================================================
+   弹窗 · 结束管理（三种方式）
+========================================================= */
+function endForm(name){
+  if(S.cfg.endMode==="mistake")return stopForm(name);
+  const release=S.cfg.endMode==="release",items=cfgLegacyItems[name],closure=cfgClosureItems[name];
+  const seg=['<div class="seg" role="group" aria-label="结束方式">'+
+    [["release","已上线并结束"],["stop","未上线，<br>终止管理"],["mistake","误选，<br>停止纳入"]]
+      .map(([k,l])=>'<button type="button" class="'+(S.cfg.endMode===k?"on":"")+'" data-end-mode="'+k+'" aria-pressed="'+(S.cfg.endMode===k)+'">'+l+'</button>').join("")+'</div>'];
+
+  const notice=release
+    ?'<div class="notice info"><span class="ni">ℹ</span><div><div>版本负责人须确认<b>实际向目标用户上线</b>。未完成工单不一律阻止结束，但须逐项明确负责人和处理方式；<b>实际完成时间不补造</b>。</div><div class="nd">关键事实异常未核实前不能结束。</div></div></div>'
+    :'<div class="notice warn"><span class="ni">⚠</span><div>未上线停止开发<b>不填写实际上线时间</b>，也不计入已上线历史指标。</div></div>';
+
+  const summary='<div class="mini3">'+
+    '<div><div class="l">未完成工单</div><div class="n">'+(items?items.length+" 张（演示）":"明细待核对")+'</div><div class="x">实际完成时间保持空值</div></div>'+
+    '<div><div class="l">风险与数据异常</div><div class="n">'+(release?(closure?(closure.risks.length+closure.anomalies.length+1)+" 项（演示）":"明细待核对"):"2 项（演示）")+'</div><div class="x">逐项核实或留存</div></div>'+
+    '<div><div class="l">结束后</div><div class="n" style="font-size:12.5px">停止常规同步、采集与通知</div><div class="x">事实、反馈和审计记录保留</div></div>'+
+  '</div>';
+
+  let body="";
+  if(release){
+    body+='<div class="grid2">'+
+      '<div class="field"><label>实际上线日期 <span class="req">*</span></label><input type="date" name="actualDate" class="inp" required></div>'+
+      '<div class="field"><label>历史统计</label>'+
+        '<label class="cbx" style="margin-bottom:0"><input type="checkbox" name="archive" checked><span>选入版本历史数据统计</span></label></div>'+
+    '</div>';
+    body+=items?'<div class="sec-t">未完成工单 · 逐项确认 <span class="cnt">'+items.length+'</span></div>'+
+        items.map((it,i)=>'<div class="legacy"><div class="lh"><b>'+esc(it.name)+'</b><span class="mono">'+(it.taskId?'任务 ID：'+esc(it.taskId)+'':'任务 ID 待核对')+'</span></div>'+
+          '<div class="note2">当前执行者：'+esc(it.originalOwner)+' · 实际完成时间保持空白</div>'+
+          '<div class="grid2" style="margin-top:9px;margin-bottom:0">'+
+            '<div class="field" style="margin-bottom:0"><label>后续负责人 <span class="req">*</span></label><input class="inp" name="legacyOwner'+i+'" required placeholder="明确后续负责人"></div>'+
+            '<div class="field" style="margin-bottom:0"><label>后续处理方式 <span class="req">*</span></label><input class="inp" name="legacyPlan'+i+'" required placeholder="说明如何继续处理"></div>'+
+          '</div></div>').join("")
+      :'<div class="notice dan"><span class="ni">🛑</span><div>此版本没有可核对的演示遗留清单，无法在原型中确认上线结束；正式系统须先读取并核对实际未完成工单。</div></div>';
+    body+=closureFields(closure);
+  }else{
+    body+='<div class="field"><label>终止原因 <span class="req">*</span></label><textarea class="inp" name="reason" rows="3" required placeholder="说明未上线的原因"></textarea></div>'+
+      '<div class="grid2">'+
+        '<div class="field"><label>风险与异常处理 <span class="req">*</span></label><select class="inp" name="risk" required><option value="">请选择</option><option value="已处理">已处理</option><option value="明确保留记录">明确保留记录</option></select></div>'+
+        '<div class="field"><label>遗留事项处理 <span class="req">*</span></label><select class="inp" name="legacy" required><option value="">请选择</option><option value="已处理">已处理</option><option value="明确保留待后续处理">明确保留待后续处理</option></select></div>'+
+      '</div>';
+  }
+  body+='<label class="cbx"><input type="checkbox" name="reviewed" required><span>版本负责人已确认上述结果，保留历史反馈、状态和通知记录</span></label>';
+
+  return mh(name+" · 结束管理确认","确认处理方式后退出本系统日常管理 · 仅当前会话演示")+
+    '<form data-end-form="'+esc(name)+'"><div class="mb">'+seg.join("")+
+      (S.cfg.modeSwitched?'<div class="swnote">已切换结束方式，上一种方式填写的内容不会保留</div>':"")+
+      '<div class="fillbar" id="fillProgress"></div>'+
+      notice+summary+body+'</div>'+
+    '<div class="mf"><span class="lf">仅当前会话演示，不修改 TB 数据。</span>'+
+      '<button type="button" class="btn gho" data-act="autofill">一键填充演示值</button>'+
+      '<button type="button" class="btn" data-x>取消</button>'+
+      '<button type="submit" class="btn dan"'+(release&&(!items||!closure)?" disabled":"")+'>'+(release?"确认上线并结束":"确认终止管理")+'</button></div></form>';
+}
+function closureFields(closure){
+  if(!closure)return '<div class="notice dan"><span class="ni">🛑</span><div>此版本没有可核对的风险与异常演示清单，不能以「无异常」确认上线结束。</div></div>';
+  return '<div class="sec-t">关键事实异常 · 未核实前阻止结束</div>'+
+    '<div class="blk crit"><b>'+esc(closure.critical.name)+'</b><span class="note2">'+esc(closure.critical.impact)+'</span>'+
+      '<div class="field" style="margin:10px 0 0"><label>核实依据（演示填写） <span class="req">*</span></label>'+
+      '<input class="inp" name="criticalEvidence" required placeholder="记录版本范围、上线事实和工单清单的核对依据"></div>'+
+      '<label class="cbx" style="margin:10px 0 0"><input type="checkbox" name="criticalVerified" required><span>已复核关键事实；此处仅演示人工确认，不代表真实 TB 校验通过</span></label>'+
+    '</div>'+
+    '<div class="sec-t">未解决业务风险 · 明确后续安排 <span class="cnt">'+closure.risks.length+'</span></div>'+
+    closure.risks.map((r,i)=>'<div class="blk"><b>'+esc(r.name)+'</b><span class="note2">'+esc(r.impact)+'</span>'+
+      '<div class="grid2" style="margin:9px 0 0;margin-bottom:0">'+
+        '<div class="field" style="margin-bottom:0"><label>后续负责人 <span class="req">*</span></label><input class="inp" name="riskOwner'+i+'" required placeholder="明确后续负责人"></div>'+
+        '<div class="field" style="margin-bottom:0"><label>后续处理方式 <span class="req">*</span></label><input class="inp" name="riskPlan'+i+'" required placeholder="说明如何协调处理"></div>'+
+      '</div></div>').join("")+
+    '<div class="sec-t">其他数据异常 · 留存影响和处理安排 <span class="cnt">'+closure.anomalies.length+'</span></div>'+
+    closure.anomalies.map((a,i)=>'<div class="blk"><b>'+esc(a.name)+'</b><span class="note2">'+esc(a.impact)+'</span>'+
+      '<div class="field" style="margin:9px 0 0"><label>指标影响 <span class="req">*</span></label><input class="inp" name="anomalyImpact'+i+'" required placeholder="写明不可计算的指标及影响范围"></div>'+
+      '<div class="grid2" style="margin-bottom:0">'+
+        '<div class="field" style="margin-bottom:0"><label>后续负责人 <span class="req">*</span></label><input class="inp" name="anomalyOwner'+i+'" required placeholder="明确后续负责人"></div>'+
+        '<div class="field" style="margin-bottom:0"><label>后续处理方式 <span class="req">*</span></label><input class="inp" name="anomalyPlan'+i+'" required placeholder="说明如何补正或留存"></div>'+
+      '</div><div class="hint">受影响历史指标显示「未知」或「不可计算」，不填零。</div></div>').join("");
+}
+function stopForm(name){
+  const seg='<div class="seg" role="group" aria-label="结束方式">'+
+    [["release","已上线并结束"],["stop","未上线，<br>终止管理"],["mistake","误选，<br>停止纳入"]]
+      .map(([k,l])=>'<button type="button" class="'+(S.cfg.endMode===k?"on":"")+'" data-end-mode="'+k+'" aria-pressed="'+(S.cfg.endMode===k)+'">'+l+'</button>').join("")+'</div>';
+  return mh(name+" · 结束管理确认","确认处理方式后退出本系统日常管理 · 仅当前会话演示")+
+    '<form data-stop-form="'+esc(name)+'"><div class="mb">'+seg+
+      '<div class="notice dan"><span class="ni">🛑</span><div><div>仅用于<b>已产生管理数据的误选版本</b>。停止后退出日常管理并停止常规同步、采集与通知；<b>已采集数据和操作记录保留</b>，不进入完结版本或已上线历史，也不声称版本已停止开发。</div></div></div>'+
+      '<div class="field"><label>误选原因 <span class="req">*</span></label><textarea class="inp" name="reason" rows="3" required placeholder="说明为何不应将该版本纳入管理"></textarea></div>'+
+      '<div class="fillbar" id="fillProgress"></div>'+
+    '</div><div class="mf"><span class="lf">仅当前会话演示。</span>'+
+      '<button type="button" class="btn gho" data-act="autofill">一键填充演示值</button>'+
+      '<button type="button" class="btn" data-x>取消</button>'+
+      '<button type="submit" class="btn dan">确认停止纳入</button></div></form>';
+}
+
+/* =========================================================
+   弹窗 · 恢复纳入
+========================================================= */
+function resumeForm(name){
+  const rec=S.cfg.stoppedVersions.find(v=>v.name===name&&!v.resumedAt);
+  if(!rec)return "";
+  const cd=candOf(name);
+  return mh(name+" · 恢复纳入确认","复核当前快照后，开启新的跟踪区间 · 仅当前会话演示")+
+    '<form data-resume-form="'+esc(name)+'"><div class="mb">'+
+      '<div class="notice warn"><span class="ni">⚠</span><div><div>原型不连接 Teambition。正式恢复前<b>必须读取并核对当前工单结构、字段、状态与版本范围</b>；本次演示输入不是已验证的真实 TB 快照。</div></div></div>'+
+      '<div class="sec-t">跟踪区间</div>'+
+      '<div class="kv"><span class="k">原跟踪起点</span><span class="v">'+esc(rec.previousSyncStart)+'</span></div>'+
+      '<div class="kv"><span class="k">停止纳入</span><span class="v">'+esc(rec.stoppedAt)+' · '+esc(rec.reason)+'</span></div>'+
+      '<div class="kv"><span class="k">当前 TB 候选</span><span class="v">'+esc(cd?cd.current:"待重新读取")+' · '+esc(cd?cd.requirements:"范围待核对")+'（演示）</span></div>'+
+      '<div class="kv"><span class="k">新跟踪起点</span><span class="v">本次恢复确认时刻；中断期间不补造历史</span></div>'+
+      '<div class="field" style="margin-top:14px"><label>当前快照复核摘要（演示填写） <span class="req">*</span></label>'+
+        '<textarea class="inp" name="reviewSummary" rows="3" required placeholder="记录当前工单结构、关键字段、状态与待配置问题"></textarea></div>'+
+      '<label class="cbx"><input type="checkbox" name="reviewed" required><span>已核对版本负责人、工单范围、规则和当前结构/状态</span></label>'+
+      '<label class="cbx"><input type="checkbox" name="gapAcknowledged" required><span>已确认保留旧事实；中断期间标为资料不完整，不推算历时或重复计数</span></label>'+
+    '</div><div class="mf"><span class="lf">仅当前会话演示。</span>'+
+      '<button type="button" class="btn gho" data-act="autofill">一键填充演示值</button>'+
+      '<button type="button" class="btn" data-x>取消</button>'+
+      '<button type="submit" class="btn pri">确认恢复纳入</button></div></form>';
+}
+
+/* =========================================================
+   表单填写辅助（必填进度 / 定位 / 演示填充）
+========================================================= */
+function reqList(form){
+  const q=form.querySelectorAll?form.querySelectorAll("[required]"):null;
+  if(!q||!q.length)return [];
+  return Array.prototype.slice.call(q);
+}
+function filled(e){return e.type==="checkbox"?!!e.checked:((e.value||"").trim()!=="")}
+function updateProgress(){
+  const bar=document.getElementById("fillProgress");
+  const form=$("#layer [data-end-form]")||$("#layer [data-stop-form]")||$("#layer [data-resume-form]");
+  if(!bar)return;
+  if(!form){bar.style.display="none";return}
+  const reqs=reqList(form);
+  if(!reqs.length){bar.style.display="none";return}
+  bar.style.display="";
+  const done=reqs.filter(filled).length,all=reqs.length;
+  bar.className="fillbar"+(done===all?" done":"");
+  bar.innerHTML='<span>必填进度</span><span class="n">'+done+" / "+all+'</span>'+
+    '<span class="bar"><i style="width:'+Math.round(done/all*100)+'%"></i></span>'+
+    (done===all?'<span style="color:var(--ok);font-weight:600">已填写完整</span>':'<span class="muted">还差 '+(all-done)+' 项</span>');
+}
+function markMissing(form){
+  const reqs=reqList(form);
+  let first=null,missing=0;
+  reqs.forEach(e=>{
+    if(e.classList&&e.classList.remove)e.classList.remove("err");
+    if(!filled(e)){missing++;if(!first)first=e}
+  });
+  if(first){
+    if(first.classList&&first.classList.add){
+      first.classList.add("err");
+      const box=first.closest?first.closest(".cbx"):null;
+      if(box&&box.classList&&box.classList.add)box.classList.add("err");
+    }
+    if(first.focus)try{first.focus()}catch(err){}
+    if(first.scrollIntoView)try{first.scrollIntoView({block:"center",behavior:"smooth"})}catch(err){}
+  }
+  return missing;
+}
+function endFormHasInput(){
+  const form=$("#layer [data-end-form]")||$("#layer [data-stop-form]");
+  if(!form)return false;
+  return reqList(form).some(filled);
+}
+function autofillDemo(form){
+  reqList(form).forEach(e=>{
+    if(e.type==="checkbox"){e.checked=true;return}
+    if((e.value||"").trim())return;
+    e.value=demoValue(e);
+    if(e.classList&&e.classList.remove)e.classList.remove("err");
+    const box=e.closest?e.closest(".cbx"):null;
+    if(box&&box.classList&&box.classList.remove)box.classList.remove("err");
+  });
+}
+function demoValue(e){
+  if(e.type==="date")return "2026-09-30";
+  const n=e.name||"";
+  if(/Owner\d*$/.test(n))return "周岚（演示）";
+  if(/^legacyPlan/.test(n))return "下个版本继续跟进（演示）";
+  if(/^riskPlan/.test(n))return "已协调排期，下个版本处理（演示）";
+  if(/^anomalyPlan/.test(n))return "留存说明，不补造（演示）";
+  if(/^anomalyImpact/.test(n))return "历史开发历时不可计算（演示）";
+  if(n==="criticalEvidence")return "已核对版本范围与工单清单（演示）";
+  if(n==="reason")return "演示填写：用于快速走通流程";
+  if(n==="reviewSummary")return "已核对工单结构、字段、状态与版本范围（演示）";
+  return "演示值";
+}
+
+/* =========================================================
+   弹窗调度
+========================================================= */
+function syncDialog(){
+  const c=S.cfg,L=$("#layer");
+  if(!c.modal){if(L.querySelector("dialog")){L.innerHTML=""}return}
+  const kind=c.modal;
+  let html="",wide=false;
+  if(kind==="select"){html=selectForm();wide=true}
+  else if(kind==="remove")html=removeForm(c.removeVersion);
+  else if(kind==="end"){html=endForm(c.endVersion);wide=true}
+  else if(kind==="resume")html=resumeForm(c.resumeVersion);
+  L.innerHTML='<dialog class="modal'+(wide?" wide":"")+'" data-kind="'+kind+'">'+html+"</dialog>";
+  const d=L.querySelector("dialog");
+  if(d&&!d.open)d.showModal();
+}
+
+/* =========================================================
+   动作
+========================================================= */
+function activateCandidate(){
+  const c=S.cfg,cd=candOf(c.candidate);
+  if(!cd||c.activeVersions.some(v=>v.name===cd.name)||c.closedVersions.some(v=>v.name===cd.name)||c.stoppedVersions.some(v=>v.name===cd.name))return;
+  const start=stamp();
+  c.activeVersions.push({name:cd.name,syncStart:start,snapshot:"待首次同步补齐当前工单",hasManagementData:false});
+  c.version=cd.name;
+  c.audit.unshift("选择并启用 "+cd.name+" · 等待首次同步补齐当前工单；尚未产生管理数据");
+  c.candidate=null;c.preview=false;c.modal=null;c.feedback=null;
+  toast("已纳入 "+cd.name,"等待首次同步补齐当前工单；此后可结束管理，但不可直接移除","ok");
+}
+function simulateSync(name){
+  const c=S.cfg,v=c.activeVersions.find(x=>x.name===name);
+  if(!v)return;
+  if(v.pendingResumeSync){
+    v.pendingResumeSync=false;v.snapshot="已按工单 ID 核对当前结构与状态（演示；旧事实保留）";
+    c.audit.unshift("演示恢复同步 "+name+" · 按 ID 更新当前快照，不补造中断期，不重复创建工单");
+    toast("恢复同步完成","按工单 ID 更新当前快照；中断期不补造、不重复计数","ok");return;
+  }
+  if(v.hasManagementData!==false)return;
+  const cd=candOf(name);
+  v.hasManagementData=true;
+  v.snapshot=cd&&cd.current==="待重新读取"?"已完成首次同步（演示；数量待核对）":"已补齐当前工单（演示 "+(cd?cd.current:"数量待核对")+"）";
+  c.audit.unshift("演示首次同步 "+name+" · 当前工单结构与状态已补齐；此后不可移除");
+  toast("首次同步完成","当前工单结构与状态已补齐；此后不可移除","ok");
+}
+function closeVersion(form){
+  const c=S.cfg,name=form.dataset.endForm,v=c.activeVersions.find(x=>x.name===name);
+  if(!v||c.endMode==="mistake")return false;
+  const release=c.endMode==="release";
+  const actualDate=release?form.elements.namedItem("actualDate").value:"";
+  const reason=release?"":form.elements.namedItem("reason").value.trim();
+  if((release&&!actualDate)||(!release&&!reason)||!form.elements.namedItem("reviewed").checked||(!release&&!form.elements.namedItem("risk").value))return false;
+  const items=release?cfgLegacyItems[name]:null;
+  if(release&&!items)return false;
+  const legacyItems=items?items.map((it,i)=>({name:it.name,taskId:it.taskId||null,originalOwner:it.originalOwner,
+    owner:(form.elements.namedItem("legacyOwner"+i)||{}).value?form.elements.namedItem("legacyOwner"+i).value.trim():"",
+    plan:(form.elements.namedItem("legacyPlan"+i)||{}).value?form.elements.namedItem("legacyPlan"+i).value.trim():"",
+    actualCompletedAt:null})):null;
+  if((legacyItems&&legacyItems.some(x=>!x.owner||!x.plan))||(!release&&!form.elements.namedItem("legacy").value))return false;
+  const closure=release?cfgClosureItems[name]:null;
+  if(release&&!closure)return false;
+  const f=k=>{const e=form.elements.namedItem(k);return e&&e.value?e.value.trim():""};
+  const closureReview=closure?{
+    critical:{name:closure.critical.name,evidence:f("criticalEvidence"),verified:!!(form.elements.namedItem("criticalVerified")||{}).checked},
+    risks:closure.risks.map((r,i)=>({name:r.name,owner:f("riskOwner"+i),plan:f("riskPlan"+i)})),
+    anomalies:closure.anomalies.map((a,i)=>({name:a.name,impact:f("anomalyImpact"+i),owner:f("anomalyOwner"+i),plan:f("anomalyPlan"+i),historicalMetric:"不可计算"}))
+  }:null;
+  if(closureReview&&(!closureReview.critical.evidence||!closureReview.critical.verified||
+     closureReview.risks.some(x=>!x.owner||!x.plan)||closureReview.anomalies.some(x=>!x.impact||!x.owner||!x.plan)))return false;
+
+  const archived=release&&!!(form.elements.namedItem("archive")||{}).checked;
+  const confirmedAt=stamp();
+  const decision=release
+    ?"遗留 "+legacyItems.length+" 张已逐项确认；关键事实已人工复核（演示），风险 "+closureReview.risks.length+" 项、其他异常 "+closureReview.anomalies.length+" 项已逐项留存"
+    :"遗留 "+form.elements.namedItem("legacy").value+"；风险与异常 "+form.elements.namedItem("risk").value;
+  c.closedVersions.unshift({name,outcome:release?"已上线结束":"未上线终止",actualDate,archived,decision,reason,confirmedAt,legacyItems,closureReview});
+  c.activeVersions=c.activeVersions.filter(x=>x.name!==name);
+  c.audit.unshift(confirmedAt+" · 管理员演示确认 "+name+" · "+(release
+    ?"确认 "+actualDate+" 上线并结束"+(archived?"，选入留档":"，不选入留档")
+    :"未上线终止："+reason)+" · "+decision+
+    (legacyItems?legacyItems.map(x=>"；"+x.name+"："+x.owner+" · "+x.plan).join(""):"")+
+    (closureReview?"；关键事实依据："+closureReview.critical.evidence+
+      closureReview.risks.map(x=>"；风险 "+x.name+"："+x.owner+" · "+x.plan).join("")+
+      closureReview.anomalies.map(x=>"；异常 "+x.name+"："+x.impact+" · "+x.owner+" · "+x.plan+" · 受影响历史指标不可计算").join(""):""));
+  c.endVersion=null;c.preview=false;c.modal=null;c.version=c.activeVersions[0]?c.activeVersions[0].name:name;c.feedback=null;
+  toast(release?"已确认上线并结束":"已确认终止管理","停止常规同步、采集与通知；已留存数据仍可用于历史查询","ok");
+  return true;
+}
+function removeVersion(form){
+  const c=S.cfg,name=form.dataset.removeForm,reason=form.elements.namedItem("reason").value.trim();
+  if(!reason||!c.activeVersions.some(v=>v.name===name&&v.hasManagementData===false))return false;
+  c.activeVersions=c.activeVersions.filter(v=>v.name!==name);
+  c.audit.unshift(stamp()+" · 管理员演示移除 "+name+" · 原因："+reason+"；尚无同步、反馈或通知数据");
+  c.version=c.activeVersions[0]?c.activeVersions[0].name:(c.closedVersions[0]?c.closedVersions[0].name:"");
+  c.removeVersion=null;c.preview=false;c.modal=null;c.feedback=null;
+  toast("已移除 "+name,"该版本重新进入「选择版本」；再次启用会重新确定同步起点","ok");
+  return true;
+}
+function stopVersion(form){
+  const c=S.cfg,name=form.dataset.stopForm,reason=form.elements.namedItem("reason").value.trim();
+  if(c.endMode!=="mistake"||c.endVersion!==name||!reason||!c.activeVersions.some(v=>v.name===name&&v.hasManagementData===true))return false;
+  const stoppedAt=stamp(),prev=c.activeVersions.find(v=>v.name===name);
+  c.activeVersions=c.activeVersions.filter(v=>v.name!==name);
+  c.stoppedVersions.unshift({name,reason,stoppedAt,previousSyncStart:prev.syncStart,previousSnapshot:prev.snapshot,tbStatus:prev.tbStatus||"进行中"});
+  c.audit.unshift(stoppedAt+" · 管理员演示停止纳入 "+name+" · 误选原因："+reason+"；原有数据保留");
+  c.version=c.activeVersions[0]?c.activeVersions[0].name:(c.closedVersions[0]?c.closedVersions[0].name:"");
+  c.endVersion=null;c.preview=false;c.modal=null;c.feedback=null;
+  toast("已停止纳入 "+name,"数据与操作记录保留；不计入完结版本或历史统计","ok");
+  return true;
+}
+function resumeVersion(form){
+  const c=S.cfg,name=form.dataset.resumeForm,summary=form.elements.namedItem("reviewSummary").value.trim();
+  const rec=c.stoppedVersions.find(v=>v.name===name&&!v.resumedAt);
+  if(c.modal!=="resume"||c.resumeVersion!==name||!rec||!summary||
+     !form.elements.namedItem("reviewed").checked||!form.elements.namedItem("gapAcknowledged").checked||
+     c.activeVersions.some(v=>v.name===name)||c.closedVersions.some(v=>v.name===name))return false;
+  const resumedAt=stamp();
+  rec.resumedAt=resumedAt;rec.reviewSummary=summary;
+  c.activeVersions.push({name,syncStart:resumedAt,snapshot:"恢复后待按工单 ID 补齐当前快照（演示）",tbStatus:rec.tbStatus,hasManagementData:true,pendingResumeSync:true,interruption:{start:rec.stoppedAt,end:resumedAt}});
+  c.version=name;
+  c.audit.unshift(resumedAt+" · 管理员演示恢复纳入 "+name+" · 新跟踪起点；原数据保留；中断 "+rec.stoppedAt+" → "+resumedAt+" 标记不完整；当前快照复核："+summary);
+  c.resumeVersion=null;c.preview=false;c.modal=null;c.feedback=null;
+  toast("已恢复纳入 "+name,"新起点之后按工单 ID 延续当前事实；中断期不补造、不重复统计","ok");
+  return true;
+}
+
+/* =========================================================
+   事件
+========================================================= */
+function bind(){
+  const c=S.cfg;
+  document.querySelectorAll("[data-space]").forEach(x=>x.onclick=()=>{
+    c.space=x.dataset.space;c.tab=SPACES[c.space].tabs[0][0];c.preview=false;c.feedback=null;c.modal=null;render();
+  });
+  document.querySelectorAll("[data-tab]").forEach(x=>x.onclick=()=>{c.tab=x.dataset.tab;c.preview=false;c.feedback=null;c.modal=null;render()});
+  document.querySelectorAll("[data-open-select]").forEach(x=>x.onclick=()=>{c.modal="select";c.candidate=null;c.searchQuery="";c.preview=false;render()});
+  document.querySelectorAll("[data-cand]").forEach(x=>x.onclick=()=>{c.candidate=x.dataset.cand;render()});
+  const sch=document.querySelector("[data-search]");
+  if(sch)sch.oninput=()=>{const q=sch.value.trim().toLowerCase();c.searchQuery=sch.value;
+    document.querySelectorAll("[data-cand-row]").forEach(r=>{r.hidden=r.dataset.candRow.toLowerCase().indexOf(q)<0})};
+  document.querySelectorAll("[data-end]").forEach(x=>x.onclick=()=>{c.modal="end";c.endVersion=x.dataset.end;c.endMode="release";c.preview=false;render()});
+  document.querySelectorAll("[data-remove]").forEach(x=>x.onclick=()=>{
+    if(!c.activeVersions.some(v=>v.name===x.dataset.remove&&v.hasManagementData===false))return;
+    c.modal="remove";c.removeVersion=x.dataset.remove;c.preview=false;render()});
+  document.querySelectorAll("[data-resume]").forEach(x=>x.onclick=()=>{
+    if(!c.stoppedVersions.some(v=>v.name===x.dataset.resume&&!v.resumedAt))return;
+    c.modal="resume";c.resumeVersion=x.dataset.resume;c.preview=false;render()});
+  document.querySelectorAll("[data-sync]").forEach(x=>x.onclick=()=>{simulateSync(x.dataset.sync);render()});
+  document.querySelectorAll("[data-end-mode]").forEach(x=>x.onclick=()=>{
+    if(c.endMode!==x.dataset.endMode&&endFormHasInput())c.modeSwitched=true;
+    c.endMode=x.dataset.endMode;render()});
+  document.querySelectorAll("[data-x]").forEach(x=>x.onclick=()=>{c.modal=null;c.candidate=null;c.endVersion=null;c.removeVersion=null;c.resumeVersion=null;c.modeSwitched=false;render()});
+
+  [["end-form",closeVersion],["stop-form",stopVersion],["remove-form",removeVersion],["resume-form",resumeVersion]].forEach(([k,fn])=>{
+    document.querySelectorAll("[data-"+k+"]").forEach(f=>f.onsubmit=e=>{
+      e.preventDefault();
+      if(fn(f)){render();return}
+      const n=markMissing(f);
+      if(n)toast("还有 "+n+" 项必填未完成","已在表单中高亮并定位到第一处缺失","dan");
+      else toast("条件未满足，无法提交","请检查必填项与确认勾选","dan");
+      updateProgress();
+    });
+  });
+
+  document.querySelectorAll("[data-act]").forEach(x=>x.onclick=()=>{
+    const a=x.dataset.act;c.feedback=null;
+    if(a==="preview"){c.preview=!c.preview}
+    else if(a==="activate"){activateCandidate()}
+    else if(a==="draft"){c.draft=true;c.audit.unshift("草稿已保存 · "+SPACES[c.space].title);c.feedback={text:"草稿已保存（仅当前会话）"};toast("草稿已保存","仅当前会话，刷新即还原","info")}
+    else if(a==="publish"){c.preview=false;c.draft=false;c.audit.unshift("演示发布 · "+SPACES[c.space].title);c.feedback={text:"演示发布完成（仅当前会话）"};toast("演示发布完成","仅当前会话，不会触发真实同步或重算","ok")}
+    else if(a==="autofill"){const f=$("#layer [data-end-form]")||$("#layer [data-stop-form]")||$("#layer [data-resume-form]");
+      if(f){autofillDemo(f);toast("已填充演示值","仅用于快速演示流程，正式场景须人工逐项核实","info");updateProgress();return}}
+    else if(a==="history"){document.getElementById("audit-card").scrollIntoView({behavior:"smooth",block:"center"});return}
+    render();
+  });
+  const dlg=$("#layer dialog");
+  if(dlg)["input","change"].forEach(ev=>dlg.addEventListener(ev,()=>updateProgress()));
+  if(dlg)dlg.addEventListener("cancel",e=>{e.preventDefault();c.modal=null;c.candidate=null;c.endVersion=null;c.removeVersion=null;c.resumeVersion=null;render()});
+}
+render();
+</script>
+</body>
+</html>

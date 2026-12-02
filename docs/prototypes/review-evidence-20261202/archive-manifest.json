@@ -1,0 +1,62 @@
+{
+  "archivedAt": "2026-12-02",
+  "purpose": "Historical review artifacts; not the formal V2 baseline",
+  "files": [
+    {
+      "file": "../history-query-prototype.html",
+      "sha256": "6f48ecd7ca25cd7da58edbb085fd42c7040587ac3cccdbfe3d16e2130b64feb9"
+    },
+    {
+      "file": "../requirement-detail-style-preview.html",
+      "sha256": "cd5989c8029f66ca8829b0734d1ea50b77d61c1677c7ce9adc50fc9e64b0e399"
+    },
+    {
+      "file": "../version-scope-prototype.html",
+      "sha256": "6ff57fcc847162e679bbd2e8206d6078db20954e007f9119ff02f1c789ca8b8d"
+    },
+    {
+      "file": "config-recovery.png",
+      "sha256": "10a61b9041db235df79c15036e76d9ac535c85caa302d020af0914364990d5a5"
+    },
+    {
+      "file": "config-validation.json",
+      "sha256": "244700e7c9e74cc5f55f567c706601ef8af75e45cd076673d5f4af239f82042a"
+    },
+    {
+      "file": "requirements-actual-time-desktop.png",
+      "sha256": "cfe3baa188e8be513ef432751ec0fdec6df620c5bd64f090451abc5a6dbdf800"
+    },
+    {
+      "file": "requirements-actual-time.png",
+      "sha256": "160f407bf06d8981719fe279f547840426f7be3bbae63e122b695c085b29aa46"
+    },
+    {
+      "file": "rules-editor-changes.png",
+      "sha256": "cb883d71d16990135e22922edda9e5edcf34c6f8626b430747fedb7fe785d1a5"
+    },
+    {
+      "file": "rules-editor-mobile.png",
+      "sha256": "5861afdeb67151ecd7a12f309adb6ecb2337c7d8532a5ac521c342cd86558cd1"
+    },
+    {
+      "file": "rules-editor-restore.png",
+      "sha256": "a8efdc0eb7fcb50a15c41216b12b156afaeaf474fb75709372073cd2ba0d4183"
+    },
+    {
+      "file": "rules-editor-validation.json",
+      "sha256": "226b0d3c5d1e9cc085e17f4a66d97b8539b554a44a6368da56c7839423301bf6"
+    },
+    {
+      "file": "rules-editor-version.png",
+      "sha256": "70835821378525d96291f3503bea20e16fdde55f0626fab8bc11c666886c82b6"
+    },
+    {
+      "file": "v2-action-center.png",
+      "sha256": "559afd2dea2ea520a7abd74733abd297dc06e3c15c6d2341db422843fd7ac266"
+    },
+    {
+      "file": "v2-data-pending.png",
+      "sha256": "a9570bb104c9d8388a8a857a5be7f3bd3d2cddd93a11cba4f429c50e54a3a3c1"
+    }
+  ]
+}
