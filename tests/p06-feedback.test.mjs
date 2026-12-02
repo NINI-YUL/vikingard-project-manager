@@ -6,9 +6,16 @@ import {readJson} from '../app/config.mjs';
 import {poolFor,migrate,transaction} from '../app/database.mjs';
 import {bootstrap,changePerson,establishSession,authenticate} from '../app/security.mjs';
 import {enrollVersion,syncVersion} from '../app/version-source.mjs';
-import {configureFeedback,approveFeedbackReview,refreshFeedback,feedbackOverview} from '../app/feedback.mjs';
-import {persistFeedback,revalidateFeedback,chooseCurrent} from '../app/feedback-state.mjs';
+import {configureFeedback,approveFeedbackReview,refreshFeedback,refreshFeedbackVersions,feedbackOverview} from '../app/feedback.mjs';
+import {persistFeedback,revalidateFeedback,chooseCurrent,feedbackDisposition} from '../app/feedback-state.mjs';
+import {readAnomalies} from '../app/anomalies.mjs';
 import {createApplication} from '../app/server.mjs';
+
+test('discard flag accepts only explicit discarded values and keeps legacy feedback active',()=>{
+ for(const field of [undefined,null,'', '有效',{name:'有效'}])assert.equal(feedbackDisposition({fields:{'废弃':field}}),'active');
+ for(const field of ['已废弃',{name:'已废弃'}])assert.equal(feedbackDisposition({fields:{'废弃':field}}),'discarded');
+ for(const field of ['其他',false,0,[],{}])assert.equal(feedbackDisposition({fields:{'废弃':field}}),'unknown');
+});
 
 test('P06 equal-time conflict keeps last eligible determination; identical content is deterministic',()=>{
  const a={id:'a',recordId:'a',submitted_at:new Date(1000),contentHash:'a'},b={id:'b',recordId:'b',submitted_at:new Date(2000),contentHash:'b'},c={id:'c',recordId:'c',submitted_at:new Date(2000),contentHash:'c'};
@@ -153,6 +160,8 @@ test('P06 PostgreSQL formal ingestion, revisions, eligibility, atomic failure, r
     assert.equal((await request('/api/feedback/read',own,'POST',{sourceId:registered.id,versionId:version.id,reason:'伪造原始反馈',records:[]})).status,400);
     records=[first,second];assert.equal((await request('/api/feedback/read',own,'POST',{sourceId:registered.id,versionId:version.id,reason:'HTTP 受控读取'})).status,200);
     assert.equal((await request('/api/feedback/versions/'+version.id+'?offset=-1',own)).status,400);
+    const batchResponse=await request('/api/feedback/read',own,'POST',{requests:[{versionId:version.id,sourceIds:[registered.id]}],reason:'HTTP 批量读取'});assert.equal(batchResponse.status,200);assert.equal((await batchResponse.json()).results[0].versionId,version.id);
+    assert.equal((await request('/api/feedback/read',own,'POST',{requests:[{versionId:version.id,sourceIds:[registered.id],records:[]}],reason:'禁止批量上传原始数据'})).status,400);
     if(process.env.VIKINGPM_BROWSER_CHECK==='1') {
       const {chromium}=await import(process.env.VIKINGPM_PLAYWRIGHT_MODULE??'playwright');
       const browser=await chromium.launch({channel:'chrome',headless:true});
@@ -170,6 +179,55 @@ test('P06 PostgreSQL formal ingestion, revisions, eligibility, atomic failure, r
       }finally{await browser.close();}
     }
   });
+  await t.test('discarded feedback is not retained; discarding current selects older valid feedback or unknown',async()=>{
+    const older=raw('discard-older',20,baseTime+10000),latest=raw('discard-latest',80,baseTime+11000);
+    const unused=raw('discard-never-stored',90,baseTime+12000,{'废弃':{name:'已废弃'}});
+    await ingest([older,latest,unused]);assert.equal((await current()).progressPercent,80);
+    assert.equal((await pool.query('SELECT 1 FROM feedback_records WHERE source_record_id=$1',[unused.id])).rowCount,0);
+    const ids=(await pool.query('SELECT r.id,v.id AS revision_id,f.id AS validation_id,h.id AS history_id FROM feedback_records r JOIN feedback_revisions v ON v.record_id=r.id JOIN feedback_validations f ON f.revision_id=v.id LEFT JOIN valid_feedback_history h ON h.revision_id=v.id WHERE r.source_record_id=$1',[latest.id])).rows;
+    await ingest([older,{...latest,fields:{...latest.fields,'废弃':'已废弃'}}]);assert.equal((await current()).progressPercent,20);
+    assert.equal((await pool.query('SELECT 1 FROM feedback_records WHERE source_record_id=$1',[latest.id])).rowCount,0);
+    assert.equal((await pool.query('SELECT 1 FROM feedback_revisions WHERE id=ANY($1::uuid[])',[ids.map(r=>r.revision_id)])).rowCount,0);
+    assert.equal((await pool.query('SELECT 1 FROM feedback_validations WHERE id=ANY($1::uuid[])',[ids.map(r=>r.validation_id)])).rowCount,0);
+    assert.equal((await pool.query('SELECT 1 FROM valid_feedback_history WHERE id=ANY($1::uuid[])',[ids.map(r=>r.history_id)])).rowCount,0);
+    await ingest([{...older,fields:{...older.fields,'废弃':{name:'已废弃'}}},{...latest,fields:{...latest.fields,'废弃':'已废弃'}}]);
+    assert.equal((await current()).state,'unknown');assert.equal((await current()).progressPercent,null);
+    const overview=await feedbackOverview(pool,owner,version.id);assert.ok(!overview.validations.some(v=>v.recordId.startsWith('discard-')));
+    await ingest([older,latest]);assert.equal((await current()).progressPercent,80,'source restores original feedback through fresh validation');
+    const restoredId=(await pool.query('SELECT id FROM feedback_records WHERE source_record_id=$1',[latest.id])).rows[0].id;
+    await assert.rejects(transaction(pool,async client=>{await persistFeedback(client,sourceRow,[older,{...latest,fields:{...latest.fields,'废弃':'已废弃'}}],{revalidate:false});throw new Error('rollback discard');}),/rollback discard/);
+    assert.equal((await pool.query('SELECT 1 FROM feedback_records WHERE id=$1',[restoredId])).rowCount,1,'cleanup rolls back with import');
+    assert.equal((await current()).progressPercent,80);
+    const functionInfo=(await pool.query("SELECT p.prosecdef,p.proconfig,EXISTS(SELECT 1 FROM aclexplode(p.proacl) acl WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE') AS public_execute FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=current_schema() AND p.proname='forget_discarded_feedback'")).rows[0];
+    assert.equal(functionInfo.prosecdef,true);assert.equal(functionInfo.public_execute,false);assert.ok(functionInfo.proconfig.some(value=>value.includes('pg_temp')));
+
+    const unknown=raw('discard-unknown-status',95,baseTime+13000,{'废弃':{name:'待定'}});
+    await ingest([older,latest,unknown]);assert.equal((await current()).progressPercent,80);
+    assert.ok((await feedbackOverview(pool,owner,version.id)).validations.some(v=>v.recordId===unknown.id&&v.reasons.includes('废弃字段值无法确认，请使用空值、有效或已废弃')));
+    const anomalies=await readAnomalies(pool,owner,{corpId:'fake'});const issue=anomalies.items.find(i=>i.sourceRecordId===unknown.id);assert.ok(issue);
+    assert.ok((await pool.query('SELECT 1 FROM anomaly_events WHERE issue_id=$1',[issue.id])).rowCount>0);
+    await ingest([older,latest,{...unknown,fields:{...unknown.fields,'废弃':'已废弃'}}]);
+    assert.equal((await pool.query('SELECT 1 FROM anomaly_issues WHERE id=$1',[issue.id])).rowCount,0);
+    assert.equal((await pool.query('SELECT 1 FROM anomaly_events WHERE issue_id=$1',[issue.id])).rowCount,0);
+    assert.ok(!(await readAnomalies(pool,owner,{corpId:'fake',audit:true})).items.some(i=>i.issueNumber===issue.number));
+    const risk=raw('discard-reviewed-risk',75,baseTime+14000,{'当前情况':{name:'存在风险'},'风险原因':'隔离原因','预估延期时间':'1天','所需协助':'隔离协助'});
+    await ingest([older,latest,risk]);const review=(await feedbackOverview(pool,owner,version.id)).pendingReviews.find(r=>r.taskTitle===title);assert.ok(review);
+    await approveFeedbackReview(pool,owner,{validationId:review.validationId,confirmed:true,reason:'隔离废弃复核回归'});assert.equal((await current()).progressPercent,75);
+    await ingest([older,latest,{...risk,fields:{...risk.fields,'废弃':'已废弃'}}]);assert.equal((await current()).progressPercent,80);
+    assert.equal((await pool.query('SELECT 1 FROM feedback_reviews WHERE validation_id=$1',[review.validationId])).rowCount,0);
+    assert.equal((await pool.query("SELECT 1 FROM audit_events WHERE action='feedback.review.approved' AND after_value->>'validationId'=$1",[review.validationId])).rowCount,0);
+    await assert.rejects(approveFeedbackReview(pool,owner,{validationId:review.validationId,confirmed:true,reason:'旧复核入口拒绝'}),{status:409});
+    const secondSource=await configureFeedback(pool,owner,{...settings,kind:'source',baseId:'isolated-second-base',sheetId:'isolated-second-sheet'},[project]);
+    const secondSourceRow=(await pool.query('SELECT * FROM feedback_sources WHERE id=$1',[secondSource.id])).rows[0];
+    const scoped=raw('discard-same-source-id',40,baseTime+15000);
+    await transaction(pool,async client=>{await persistFeedback(client,sourceRow,[first,second,scoped]);await persistFeedback(client,secondSourceRow,[scoped]);});
+    await ingest([first,second,{...scoped,fields:{...scoped.fields,'废弃':'已废弃'}}]);
+    assert.equal((await pool.query('SELECT 1 FROM feedback_records WHERE source_id=$1 AND source_record_id=$2',[registered.id,scoped.id])).rowCount,0);
+    assert.equal((await pool.query('SELECT 1 FROM feedback_records WHERE source_id=$1 AND source_record_id=$2',[secondSource.id,scoped.id])).rowCount,1,'same ID in another source is retained');
+    await transaction(pool,client=>persistFeedback(client,secondSourceRow,[{...scoped,fields:{...scoped.fields,'废弃':'已废弃'}}]));
+    await pool.query('UPDATE feedback_sources SET enabled=false WHERE id=$1',[secondSource.id]);
+    await ingest([first,second]);
+  });
   await t.test('version views leave other current rows untouched and keep global identity ambiguity',async()=>{
     const other=await enrollVersion(pool,{corpId:'fake',projectId:project,projectName:'隔离项目',versionId:'e'.repeat(24),versionName:'另一隔离版本',ownerId:owner.id,reason:'跨版本范围回归'},owner.id);
     await syncVersion(pool,other.id,source.read,{actorId:owner.id,reason:'跨版本重复编号回归'});
@@ -184,6 +242,27 @@ test('P06 PostgreSQL formal ingestion, revisions, eligibility, atomic failure, r
     assert.equal((await current()).progressPercent,null);
     await changePerson(pool,owner.id,people.worker.id,{mappingEnabled:true,reason:'全局身份恢复回归'},'identity');
     assert.equal((await current()).progressPercent,70);
+  });
+  await t.test('one user batch reads shared source once, refreshes current facts and preserves history schedule',async()=>{
+    const versions=(await pool.query('SELECT id FROM managed_versions ORDER BY id')).rows;
+    let tableReads=0;const facts=[];
+    const before=(await pool.query('SELECT managed_version_id,cursor,next_due_at FROM source_sync_states ORDER BY managed_version_id')).rows;
+    await pool.query("UPDATE work_items SET history_status='unread'");
+    const historyBefore=await count('source_activities');
+    const requests=versions.map(v=>({versionId:v.id,sourceIds:[registered.id]}));
+    const batch=await refreshFeedbackVersions(pool,owner,{requests,reason:'批量共享来源回归'},{read:async binding=>{facts.push(binding);return source.read(binding);}},async()=>{tableReads++;return [first,second];});
+    assert.equal(tableReads,1);assert.equal(facts.length,versions.length);assert.ok(facts.every(b=>b.includeActivities===false));assert.ok(batch.results.every(r=>!r.error));
+    assert.deepEqual((await pool.query('SELECT managed_version_id,cursor,next_due_at FROM source_sync_states ORDER BY managed_version_id')).rows,before);
+    assert.equal(await count('source_activities'),historyBefore);assert.ok((await pool.query('SELECT history_status FROM work_items')).rows.every(r=>r.history_status==='unread'));
+    await refreshFeedbackVersions(pool,owner,{requests,reason:'下一次操作应重新读取'},source,async()=>{tableReads++;return [first,second];});assert.equal(tableReads,2);
+    await assert.rejects(refreshFeedbackVersions(pool,viewer,{requests,reason:'查看者不可读取'},source,async()=>{throw new Error('must not read');}),{status:403});
+    await assert.rejects(refreshFeedbackVersions(pool,owner,{requests:[requests[0],requests[0]],reason:'重复版本拒绝'},source,async()=>[]),{status:400});
+    const failed=await refreshFeedbackVersions(pool,owner,{requests,reason:'共享来源失败不重复请求'},source,async()=>{tableReads++;throw new Error('PRIVATE_SOURCE_ERROR');});
+    assert.equal(tableReads,3);assert.ok(failed.results.every(r=>r.error));assert.doesNotMatch(JSON.stringify(failed),/PRIVATE_SOURCE_ERROR/);
+    const beforeFailure=await count('feedback_revisions');
+    const failedFacts=await refreshFeedbackVersions(pool,owner,{requests,reason:'当前事实失败仍保留完整同步计划'},{read:async()=>{throw new Error('SOURCE_PRIVATE');}},async()=>[first,second,raw('must-not-import',90,baseTime+9000)]);
+    assert.ok(failedFacts.results.every(r=>r.status===409));assert.equal(await count('feedback_revisions'),beforeFailure);assert.deepEqual((await pool.query('SELECT managed_version_id,cursor,next_due_at FROM source_sync_states ORDER BY managed_version_id')).rows,before);
+
   });
  }finally{if(server)await new Promise(r=>server.close(r));await pool.end();assert.match(schema,/^p06_[a-f0-9]{16}$/);await setup.query('DROP SCHEMA '+schema+' CASCADE');await setup.end();}
 });

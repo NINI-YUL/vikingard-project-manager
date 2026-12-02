@@ -32,6 +32,7 @@ const state = {
   versionRailCollapsed: false,
   personRailCollapsed: false,
   personnel: new Map(),
+  anomalies: null,
   versionTaskContext: null,
   taskDrawer: null,
   routeRevision: 0
@@ -311,9 +312,10 @@ function api(path, { method = 'GET', body, headers = {} } = {}) {
       if (state.actor) showLogin('登录已过期，请重新使用钉钉登录后继续。');
       throw new ApiError(401, '401：登录已过期，请重新登录。');
     }
-    if (response.ok && method !== 'GET') state.personnel = new Map();
+    if (response.ok && method !== 'GET') { state.personnel = new Map(); state.anomalies = null; }
     if (!response.ok) throw new ApiError(response.status, response.status + '：' + (data.error ?? '请求失败'));
     if (method === 'POST' && ['/api/management/save', '/api/management/verify'].includes(path)) state.management.clear();
+    if (data?.anomalyWarning) showMessage(data.anomalyWarning, 'error');
     return data;
   })();
 }
@@ -455,7 +457,7 @@ async function syncLatestTb() {
         try {
           const result = await api('/api/versions/' + version.id + '/sync', { method: 'POST', body: { reason: '顶部按钮手动获取最新 TB 工单状态' } });
           return { version, result };
-        } catch (error) { return { version, error }; }
+        } catch (error) { return { version, error, skipped: error.status === 409 && error.message === '409：该版本正在同步，请稍后刷新' }; }
       }));
       results.push(...settled);
       if (settled.some(item => [401, 403, 503].includes(item.error?.status))) break;
@@ -465,14 +467,23 @@ async function syncLatestTb() {
     state.tasks.clear();
     await route();
     const succeeded = results.filter(item => item.result?.status === 'succeeded');
-    const failed = results.filter(item => !item.result || item.result.status !== 'succeeded');
-    if (!failed.length) {
+    const skipped = results.filter(item => item.skipped);
+    const failed = results.filter(item => !item.skipped && item.result?.status !== 'succeeded');
+    const unattempted = targets.length - results.length;
+    if (!failed.length && !skipped.length && !unattempted) {
       const detail = targets.length === 1
         ? '同步 ' + succeeded[0].result.importedCount + ' 张工单，' + succeeded[0].result.issueCount + ' 张存在结构问题。'
         : succeeded.length + '/' + targets.length + ' 个版本同步成功。';
       showMessage('已获取最新 TB。' + detail, 'success');
     } else {
-      showMessage('获取完成：' + succeeded.length + ' 个版本成功，' + failed.length + ' 个版本失败；失败版本保留上次成功数据。', 'error');
+      const errorNames = { SOURCE_READ_FAILED: 'TB 来源读取未完成，请稍后重试', SOURCE_STRUCTURE_INVALID: '来源数据校验未通过，请检查异常与审计' };
+      const parts = ['获取完成：' + succeeded.length + ' 个版本同步成功', skipped.length + ' 个版本正在同步，本次跳过', failed.length + ' 个版本同步失败'];
+      if (unattempted) parts.push(unattempted + ' 个版本尚未尝试');
+      const details = [
+        ...skipped.map(item => item.version.displayName + '：正在同步，本次跳过，请稍后刷新查看结果'),
+        ...failed.map(item => item.version.displayName + '：' + (item.error?.message || errorNames[item.result?.errorCode] || '同步未完成，请稍后重试'))
+      ];
+      showMessage(parts.join('；') + '。' + details.join('；') + (failed.length ? '。未成功更新的版本保留上次成功数据。' : ''), failed.length || unattempted ? 'error' : 'info');
     }
   } catch (error) {
     if (error.status !== 401) showMessage('获取最新 TB 失败：' + error.message, 'error');
@@ -493,22 +504,28 @@ async function syncLatestFeedback() {
   try {
     const targets = syncTargetVersions(await loadVersions(), $('version-select').value);
     if (!targets.length) throw new ApiError(404, '没有可读取反馈的活跃版本。');
-    const results = [];
+    const results = [], requests = [];
     for (const version of targets) {
-      let readCount = 0;
       try {
         const overview = await api('/api/feedback/versions/' + version.id);
         const sources = (overview.sources ?? []).filter(source => source.enabled);
         if (!sources.length) throw new ApiError(409, '未配置可用反馈来源，请在功能验收核对反馈来源。');
-        const result = await api('/api/feedback/read', {
-          method: 'POST',
-          body: { sourceIds: sources.map(source => source.id), versionId: version.id, reason: '顶部按钮手动获取最新反馈并核对当前 TB 事实' }
-        });
-        readCount += result.readCount;
-        results.push({ version, readCount });
+        requests.push({ versionId: version.id, sourceIds: sources.map(source => source.id) });
       } catch (error) {
-        results.push({ version, readCount, error });
-        if ([401, 403].includes(error.status)) break;
+        results.push({ version, readCount: 0, error });
+        if ([401, 403].includes(error.status)) throw error;
+      }
+    }
+    if (requests.length) {
+      try {
+        const data = await api('/api/feedback/read', { method: 'POST', body: { requests, reason: '顶部按钮手动获取最新反馈并核对当前 TB 事实' } });
+        for (const request of requests) {
+          const result = data.results?.find(item => item.versionId === request.versionId);
+          results.push({ version: targets.find(v => v.id === request.versionId), readCount: result?.readCount ?? 0, error: result && !result.error ? null : new ApiError(result?.status ?? 503, result?.error || '未收到该版本的反馈读取结果') });
+        }
+      } catch (error) {
+        if ([401, 403].includes(error.status)) throw error;
+        for (const request of requests) results.push({ version: targets.find(v => v.id === request.versionId), readCount: 0, error });
       }
     }
     state.versions = null;
@@ -569,7 +586,7 @@ export function parseHash(raw = '') {
   if (parts[0] === 'versions' && parts.length === 2) return { ...base, name: 'versionDetail', versionId: parts[1] };
   if (parts[0] === 'requirements') return { ...base, name: 'requirements' };
   if (parts[0] === 'people') return { ...base, name: 'people' };
-  if (parts[0] === 'anomalies') return { ...base, name: 'anomalies' };
+  if (parts[0] === 'anomalies') return { ...base, name: 'anomalies', kind: query.get('kind') || '', from: query.get('from') || '', to: query.get('to') || '' };
   if (parts[0] === 'participation') return { ...base, name: 'participation' };
   if (parts[0] === 'config') return { ...base, name: 'config' };
   if (parts[0] === 'history') return { ...base, name: 'history' };
@@ -654,7 +671,7 @@ async function route() {
   document.body.classList.toggle('version-page', ['versions', 'versionDetail'].includes(current.name));
   document.body.classList.toggle('requirement-page', current.name === 'requirements');
   document.body.classList.toggle('personnel-page', current.name === 'people');
-  document.body.classList.toggle('v2-page', ['versions', 'versionDetail', 'requirements', 'config', 'people'].includes(current.name));
+  document.body.classList.toggle('v2-page', ['versions', 'versionDetail', 'requirements', 'config', 'people', 'anomalies'].includes(current.name));
   document.body.classList.toggle('config-page', current.name === 'config');
   setNav(current);
   syncVersionSelect(current);
@@ -751,18 +768,17 @@ function buildTable(caption, columns, rows, emptyText) {
   return wrap;
 }
 
-function dataTabNode(contexts, versionId = null) {
+async function dataTabNode(contexts, versionId = null) {
+  const data = versionId ? await api('/api/anomalies?version=' + encodeURIComponent(versionId)) : await anomaliesFor();
   const wrap = node('div');
-  const summary = contexts.map(item => ({ ...item, counts: item.management ? summarizeManagement(item.management) : null }));
-  const failed = summary.filter(item => item.error).length;
-  const known = summary.filter(item => item.counts);
-  const issueTasks = failed ? '未知' : known.reduce((total, item) => total + item.counts.issueTasks, 0);
-  const issueCount = failed ? '未知' : known.reduce((total, item) => total + item.counts.issueCount, 0);
+  const summary = contexts.map(item => ({ ...item, counts: data.perVersion?.find(v => v.versionId === item.version.id) || null }));
+  const issueTasks = Number.isInteger(data.metrics?.affected) ? data.metrics.affected : '未知';
+  const issueCount = Number.isInteger(data.metrics?.pending) ? data.metrics.pending : '未知';
   const metrics = node('div', 'metrics');
   metrics.append(
-    metricCard('受影响工单', issueTasks, failed ? failed + ' 个版本读取失败，不能汇总' : '去重到工单，不等同异常事项数', 'amber'),
-    metricCard('问题标记', issueCount, '同一工单可同时存在多个问题', 'amber'),
-    metricCard('读取失败版本', failed, failed ? '失败不伪装为空结果' : '当前版本计算事实均可读', failed ? 'red' : 'blue')
+    metricCard('受影响工单', issueTasks, data.metrics?.affected == null ? '已确认关联 ' + (data.metrics?.knownAffected ?? '未知') + ' 张，其余待核对' : '去重到工单，不等同异常事项数', 'amber'),
+    metricCard('待处理异常事项', issueCount, '同一工单可关联多个异常事项', 'amber'),
+    metricCard('待确认人员映射', Number.isInteger(data.metrics?.pendingMappings) ? data.metrics.pendingMappings : '未知', '', 'blue')
   );
 
   const rows = summary.map(item => {
@@ -775,11 +791,10 @@ function dataTabNode(contexts, versionId = null) {
       cell.append(node('div', null, '读取失败'), node('div', 'cell-note', item.error.message));
       row.append(cell, node('td', null, '未知'), node('td', null, formatDate(item.version.lastSuccessAt)));
     } else {
-      const types = new Map();
-      for (const fact of item.management.items) for (const issue of fact.issues ?? []) types.set(issue, (types.get(issue) ?? 0) + 1);
-      const typeText = [...types.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([text, count]) => text + ' ' + count).join('；') || '当前无问题标记';
+      const types = new Map(item.counts?.types || []);
+      const typeText = [...types.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([text, count]) => text + ' ' + count).join('；') || (item.counts?.pending == null ? '当前状态待核对' : '当前无待处理异常');
       row.append(
-        node('td', null, item.counts.issueTasks + ' 张'),
+        node('td', null, Number.isInteger(item.counts?.affected) ? item.counts.affected + ' 张' : '未知'),
         node('td', 'wrap', typeText),
         node('td', null, formatDate(item.management.sourceSnapshotAt))
       );
@@ -791,8 +806,9 @@ function dataTabNode(contexts, versionId = null) {
   });
 
   wrap.append(metrics, buildTable('数据待处理汇总', ['版本', '受影响工单', '问题类型', '来源快照', '操作'], rows, '尚未纳入版本，暂无数据待处理汇总。'));
+  for (const failure of data.errors || []) wrap.append(errorCard(failure.message, () => { state.anomalies = null; void route(); }));
   const notice = node('div', 'notice');
-  notice.append(node('p', null, '本页仅汇总版本计算返回的当前问题标记。完整异常事项、去重口径、处理入口与审计记录归“异常与审计”后续批次；反馈原始校验、同步失败和投递失败尚未并入本页。'));
+  notice.append(node('p', null, '本页与“异常与审计”使用同一份当前异常统计。'));
   const actions = node('div', 'section-actions');
   actions.append(link('查看异常与审计', '#/anomalies' + (versionId ? '?version=' + encodeURIComponent(versionId) : ''), 'button small'), link('打开功能验收', '/acceptance', 'button small'));
   notice.append(actions);
@@ -814,7 +830,7 @@ async function renderAction(current, view) {
   const wrap = node('div', 'action-page');
   wrap.append(tabsNode(active, current));
   if (active === 'data') {
-    wrap.append(dataTabNode(contexts, current.versionId));
+    wrap.append(await dataTabNode(contexts, current.versionId));
     view.replaceChildren(wrap);
     return;
   }
@@ -2059,18 +2075,26 @@ function renderPeople(current, view) {
   void loadDirectory();
 }
 
-function updateAnomalyBadge(contexts) {
-  const badge = $('anomaly-badge');
-  const failed = contexts.some(item => item.error);
-  if (failed) {
-    badge.hidden = true;
-    badge.removeAttribute('title');
-    return;
+function anomaliesFor(force = false) {
+  if (force || state.anomalyRoute !== state.routeRevision) { state.anomalies = null; state.anomalyRoute = state.routeRevision; }
+  if (!state.anomalies) {
+    const request = api('/api/anomalies');
+    state.anomalies = request;
+    request.catch(() => { if (state.anomalies === request) state.anomalies = null; });
   }
-  const count = contexts.reduce((total, item) => total + (item.management ? summarizeManagement(item.management).issueTasks : 0), 0);
-  badge.textContent = String(count);
-  badge.hidden = count === 0;
-  badge.title = count + ' 张工单存在当前问题标记';
+  return state.anomalies;
+}
+
+function updateAnomalyBadge() {
+  const actor = state.actor, request = anomaliesFor();
+  request.then(data => {
+    if (state.actor !== actor || state.anomalies !== request) return;
+    const count = data.metrics?.pending;
+    const badge = $('anomaly-badge');
+    badge.hidden = !Number.isInteger(count) || count === 0;
+    badge.textContent = Number.isInteger(count) ? String(count) : '';
+    badge.title = Number.isInteger(count) ? count + ' 项待处理异常' : '异常数量未知';
+  }).catch(() => { if (state.actor === actor) $('anomaly-badge').hidden = true; });
 }
 
 function openDeletionReview(version, item, action) {
@@ -2107,100 +2131,145 @@ function openDeletionReview(version, item, action) {
 }
 
 async function renderAnomalies(current, view) {
-  setTitle('异常与审计', '当前异常工单与处理入口 · 配置及权限审计');
-
-  const allContexts = await loadVersionContexts();
-  updateAnomalyBadge(allContexts);
-  const contexts = current.versionId ? allContexts.filter(context => context.version.id === current.versionId) : allContexts;
-  if (current.versionId && !contexts.length) { view.replaceChildren(errorCard('所选版本不存在或已退出活跃范围。')); return; }
-  const failed = contexts.filter(item => item.error).length;
-  const known = contexts.filter(item => item.management);
-  const total = failed ? '未知' : known.reduce((sum, item) => sum + summarizeManagement(item.management).issueTasks, 0);
-  const metrics = node('div', 'metrics');
-  metrics.append(
-    metricCard('受影响工单', total, failed ? failed + ' 个版本读取失败，不能汇总' : '按版本计算事实去重', 'amber'),
-    metricCard('版本数', contexts.length, '当前可见已纳入版本', 'blue'),
-    metricCard('读取失败', failed, failed ? '失败不伪装成无异常' : '全部版本计算事实可读', failed ? 'red' : 'blue')
-  );
-  const rows = contexts.map(context => {
-    const row = node('tr');
-    const name = node('td');
-    name.append(link(context.version.displayName, versionHash(context.version.id), 'version-name'), node('div', 'cell-note', context.version.projectName ?? ''));
-    row.append(name);
-    if (context.error) {
-      row.append(node('td', null, '读取失败'), node('td', 'wrap', context.error.message), node('td', null, formatDate(context.version.lastSuccessAt)));
-    } else {
-      const counts = summarizeManagement(context.management);
-      const types = new Map();
-      for (const fact of context.management.items) for (const issue of fact.issues ?? []) types.set(issue, (types.get(issue) ?? 0) + 1);
-      row.append(node('td', null, counts.issueTasks + ' 张'), node('td', 'wrap', [...types.entries()].map(([text, count]) => text + ' ' + count).join('；') || '当前无问题标记'), node('td', null, formatDate(context.management.sourceSnapshotAt)));
+  setTitle('异常与审计', '');
+  const revision = state.routeRevision, live = () => state.actor && revision === state.routeRevision;
+  const audit = current.tab === 'audit', isAdmin = ['admin', 'owner'].includes(state.actor.role);
+  const scope = new URLSearchParams();
+  if (current.versionId) scope.set('version', current.versionId);
+  if (current.kind) scope.set('kind', current.kind);
+  if (current.from) scope.set('from', current.from);
+  if (current.to) scope.set('to', current.to);
+  const go = changes => {
+    const query = new URLSearchParams(scope);
+    if (audit) query.set('tab', 'audit');
+    for (const [key, value] of Object.entries(changes)) value ? query.set(key, value) : query.delete(key);
+    query.delete('offset'); navigate('#/anomalies' + (query.size ? '?' + query : ''));
+  };
+  const page = node('div', 'anomaly-page');
+  const toolbar = node('div', 'anomaly-toolbar'), tabs = node('div', 'action-tabs');
+  tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', '异常与审计');
+  for (const [key, label] of [['pending', '待处理异常'], ['audit', '审计记录']]) {
+    const active = audit === (key === 'audit');
+    const tab = button(label, () => go({ tab: key === 'audit' ? 'audit' : '', kind: '', from: '', to: '' }), 'action-tab' + (active ? ' active' : ''));
+    tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(active)); tabs.append(tab);
+  }
+  const retry = button('刷新', () => { state.anomalies = null; void route(); }, 'button small');
+  toolbar.append(tabs, retry); page.append(toolbar); view.replaceChildren(page);
+  if (audit && !isAdmin) { page.append(emptyCard('审计记录仅系统管理员及所有者可查看。')); return; }
+  if (audit && current.offset) scope.set('offset', current.offset);
+  const data = audit || scope.size ? await api('/api/anomalies' + (audit ? '/audit' : '') + '?' + scope) : await anomaliesFor(true);
+  if (!live()) return;
+  state.management.clear();
+  updateAnomalyBadge();
+  const filters = node('div', 'anomaly-filters');
+  const type = node('select'); type.setAttribute('aria-label', '异常类型');
+  for (const name of [...new Set(['', ...(data.types || []), current.kind || ''])]) { const option = node('option', null, name || '全部类型'); option.value = name; option.selected = name === (current.kind || ''); type.append(option); }
+  type.addEventListener('change', () => go({ kind: type.value }));
+  const typeField = node('label'); typeField.append(node('span', null, '异常类型'), type); filters.append(typeField);
+  if (audit) {
+    for (const [key, label] of [['from', '开始日期'], ['to', '结束日期']]) {
+      const input = node('input'); input.type = 'date'; input.value = current[key] || ''; input.setAttribute('aria-label', label);
+      input.addEventListener('change', () => go({ [key]: input.value }));
+      const field = node('label'); field.append(node('span', null, label), input); filters.append(field);
     }
-    const action = node('td');
-    action.append(link('打开版本', versionHash(context.version.id), 'row-link'));
-    row.append(action);
-    return row;
-  });
-  const card = node('div', 'card');
-  card.append(buildTable('异常与审计当前汇总', ['版本', '受影响工单', '问题类型', '来源快照', '操作'], rows, '尚未纳入版本。'));
-  const notice = node('div', 'notice');
-  notice.append(node('p', null, '本页不把缺失、读取失败或未映射状态显示为零。状态映射验证后的恢复、异常去重、处理记录和审计筛选仍待后续批次接入。'));
-  const actions = node('div', 'section-actions');
-  actions.append(link('打开功能验收', '/acceptance', 'button small'));
-  notice.append(actions);
-  const issueCard = node('section', 'card');
-  issueCard.append(node('h2', 'section-title', '异常工单明细'));
-  const issueRows = contexts.flatMap(context => (context.management?.items ?? []).filter(item => item.issues?.length).map(item => {
-    const row = node('tr');
-    const title = node('td');
-    title.append(link(item.title, taskHash(context.version.id, 0, item.sourceTaskId), 'row-link'), node('div', 'cell-note', context.version.displayName));
-    const actions = node('td');
-    actions.append(link('查看工单', taskHash(context.version.id, 0, item.sourceTaskId), 'row-link anomaly-view-task'));
-    if (item.issues.some(issue => issue.includes('映射'))) actions.append(node('span', null, ' · '), link('核对状态语义', '#/config?section=status', 'row-link'));
-    const number = node('td', 'task-number');
-    number.append(link(formatTaskNumber(item.key, context.version.uniqueIdPrefix), taskHash(context.version.id, 0, item.sourceTaskId), 'row-link'));
-    row.append(number, title, node('td', 'wrap', item.issues.join('；')), actions);
-    if (['admin', 'owner'].includes(state.actor.role)) {
-      const restore = item.manualDeletion?.state === 'review' && item.sourcePresence === 'current';
-      if (restore || (item.manualDeletion?.state !== 'confirmed' && ['missing_unknown', 'deleted_confirmed'].includes(item.sourcePresence))) {
-        if (restore) actions.append(node('span', null, ' · '));
-        actions.append(button(restore ? '确认恢复跟踪' : '删除', () => openDeletionReview(context.version, item, restore ? 'restore' : 'confirm'), restore ? 'link-button' : 'link-button anomaly-delete'));
+  }
+  page.append(filters);
+  if (audit) {
+    const card = node('section', 'card'); card.append(node('h2', 'section-title', '处理与变更记录'));
+    const rows = (data.items || []).map(event => {
+      const row = node('tr'), content = node('td', 'wrap');
+      content.append(node('div', null, event.object || '/'));
+      if (event.reason) content.append(node('p', 'cell-note', event.reason));
+      if (event.changes) { const detail = node('details'); detail.append(node('summary', null, '查看前后值'), node('pre', 'audit-values', JSON.stringify(event.changes, null, 2))); content.append(detail); }
+      row.append(node('td', null, formatDate(event.occurredAt)), node('td', 'task-number', event.issueNumber || '/'), node('td', null, event.action), content, node('td', null, event.actor), node('td', null, event.result)); return row;
+    });
+    card.append(buildTable('处理与变更记录', ['时间', '异常编号', '操作', '内容', '操作人', '当时结果'], rows, '当前筛选范围内暂无审计记录。'));
+    const pages = node('div', 'section-actions');
+    const jump = offset => { const query = new URLSearchParams(scope); query.set('tab', 'audit'); query.set('offset', offset); navigate('#/anomalies?' + query); };
+    if (current.offset) pages.append(button('上一页', () => jump(Math.max(0, current.offset - 50)), 'button small'));
+    if (data.nextOffset != null) pages.append(button('下一页', () => jump(data.nextOffset), 'button small'));
+    card.append(pages); page.append(card); return;
+  }
+  const metrics = node('div', 'metrics anomaly-metrics'), count = value => Number.isInteger(value) ? value : '未知';
+  metrics.append(metricCard('待处理异常事项', count(data.metrics?.pending), '', ''), metricCard('受影响工单', count(data.metrics?.affected), data.metrics?.affected == null ? '已确认关联 ' + count(data.metrics?.knownAffected) + ' 张，其余待核对' : '', ''), metricCard('待确认人员映射', count(data.metrics?.pendingMappings), '', ''));
+  page.append(metrics);
+  for (const failure of data.errors || []) page.append(errorCard(failure.message, () => { state.anomalies = null; void route(); }));
+  const openTask = async (work, trigger) => {
+    trigger.setAttribute('aria-busy', 'true');
+    try {
+      const version = state.versions.find(v => v.id === work.versionId);
+      if (!version) throw new Error('工单所属版本不可用');
+      const management = await managementFor(version.id);
+      if (live()) openTaskDrawer(version, { items: [] }, management, { ...current, taskId: work.sourceTaskId }, { returnFocus: trigger, onSaved: () => { state.anomalies = null; void route(); } });
+    } catch (error) { if (live()) showMessage('工单详情读取失败：' + error.message, 'error'); }
+    finally { trigger.removeAttribute('aria-busy'); }
+  };
+  const workButton = (work, returnTrigger = null) => button(work.number, event => { const dialog = event.currentTarget.closest('dialog'); if (dialog) dialog.close(); void openTask(work, returnTrigger || event.currentTarget); }, 'row-link link-button task-number');
+  const detail = (issue, trigger) => {
+    const dialog = node('dialog', 'actual-time-dialog anomaly-dialog'); dialog.setAttribute('aria-label', '异常事项详情');
+    const head = node('div', 'actual-time-head'); head.append(node('div', null, issue.number + ' · ' + issue.kind), button('关闭', () => dialog.close(), 'button small'));
+    const body = node('div', 'actual-time-body');
+    body.append(node('h2', 'section-title', issue.object), node('p', 'note', '发现时间：' + formatDate(issue.firstSeenAt)), node('p', null, '当前影响：' + issue.impact), node('p', null, '负责处理方：' + issue.owner), node('p', 'notice', issue.guide));
+    if (issue.sourceRecordId) {
+      for (const [label, value] of [['反馈记录', issue.feedbackRecord], ['来源反馈记录 ID', issue.sourceRecordId], ['表单工单编号（原始填写）', issue.submittedTaskNumber], ['表单任务名称（原始填写）', issue.submittedTaskTitle], ['反馈提交时间', issue.submittedAt ? formatDate(issue.submittedAt) : null]]) body.append(node('p', 'note', label + '：' + (value || '未提供')));
+    }
+    if (issue.observedAt) body.append(node('p', 'note', '证据记录时间：' + formatDate(issue.observedAt)));
+    if (issue.sourceCode) body.append(node('p', 'note', '来源错误代码：' + issue.sourceCode));
+    const works = node('div', 'anomaly-works'); for (const work of issue.works) { const entry = node('div'); entry.append(workButton(work, trigger), node('span', 'cell-note', work.title + ' · ' + work.versionName)); works.append(entry); }
+    body.append(node('h3', 'section-title', '受影响工单'), issue.works.length ? works : node('p', 'note', '工单归属待确认'));
+    if (issue.configSection) body.append(link('查看对应配置', '#/config?section=' + issue.configSection, 'button small'));
+    if (issue.verdict === 'review' && isAdmin) {
+      const form = node('form', 'anomaly-review'), reason = node('input'), check = node('input');
+      reason.required = true; reason.maxLength = 500; reason.setAttribute('aria-label', '复核依据'); check.type = 'checkbox'; check.required = true;
+      const label = node('label', 'field'); label.append(node('span', null, '复核依据'), reason);
+      const confirmation = node('label'); confirmation.append(check, node('span', null, '已核对风险原因、影响及所需协助充分'));
+      const error = node('p', 'danger'), save = button('确认风险说明', () => {}, 'button small'); save.type = 'submit';
+      form.append(label, confirmation, node('p', 'note', '仅复用已有风险说明复核。错误工单、身份或资格不能人工放行。'), error, save);
+      form.addEventListener('submit', async event => {
+        event.preventDefault(); if (!form.reportValidity() || save.disabled) return;
+        save.disabled = true; error.textContent = '';
+        try { await api('/api/feedback/approve', { method: 'POST', body: { validationId: issue.validationId, confirmed: check.checked, reason: reason.value.trim() } }); dialog.close(); await route(); }
+        catch (failure) { error.textContent = failure.message; }
+        finally { save.disabled = false; }
+      }); body.append(form);
+    }
+    dialog.append(head, body); document.body.append(dialog);
+    dialog.addEventListener('click', event => { const box = dialog.getBoundingClientRect(); if (event.target === dialog && (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom)) dialog.close(); });
+    dialog.addEventListener('close', () => { dialog.remove(); if (trigger.isConnected) trigger.focus({ preventScroll: true }); }, { once: true });
+    dialog.addEventListener('click', event => { if (event.target.closest('a')) dialog.close(); }); dialog.showModal();
+  };
+  for (const [section, title] of [['task', '异常工单明细'], ['feedback', '异常反馈与通知明细']]) {
+    const card = node('section', 'card anomaly-section'); card.append(node('h2', 'section-title', title));
+    const items = (data.items || []).filter(issue => section === 'task' ? issue.section === 'task' : issue.section !== 'task');
+    const rows = items.map(issue => {
+      const row = node('tr'), object = node('td', 'wrap'), impact = node('td', 'wrap'), actions = node('td', 'anomaly-actions');
+      object.append(node('div', 'anomaly-number', issue.number + ' · ' + issue.kind), button(issue.object, event => issue.works.length === 1 && issue.object === issue.works[0].title ? void openTask(issue.works[0], event.currentTarget) : detail(issue, event.currentTarget), 'row-link link-button'));
+      const works = node('div', 'anomaly-works'); for (const work of issue.works.slice(0,3)) works.append(workButton(work)); object.append(works);
+      if (issue.works.length > 3) object.append(node('span', 'cell-note', '共 ' + issue.works.length + ' 张，详情查看全部'));
+      object.append(node('div', 'cell-note', issue.versionName || '版本待确认'));
+      impact.append(node('div', null, issue.impact));
+      if (issue.sourceRecordId) {
+        object.append(node('div', 'cell-note', '反馈记录：' + (issue.feedbackRecord || '未提供')));
+        object.append(node('div', 'cell-note', '表单工单编号（原始填写）：' + (issue.submittedTaskNumber || '未提供')));
+        object.append(node('div', 'cell-note', '表单任务名称（原始填写）：' + (issue.submittedTaskTitle || '未提供')));
+        impact.append(node('div', 'cell-note', '反馈提交时间：' + (issue.submittedAt ? formatDate(issue.submittedAt) : '未提供')));
       }
-    }
-    for (const trigger of [number.firstElementChild, title.firstElementChild, actions.firstElementChild]) {
-      trigger.addEventListener('click', event => {
-        event.preventDefault();
-        openTaskDrawer(context.version, { items: [] }, context.management, { ...current, taskId: item.sourceTaskId }, { returnFocus: trigger, onSaved: () => route() });
-      });
-    }
-    return row;
-  }));
-  issueCard.append(buildTable('当前异常工单', ['工单编号', '工单 / 版本', '问题与影响', '处理入口'], issueRows, failed ? '当前读取不完整，不能判断为无异常。' : '当前计算事实没有问题标记。'));
-  const audit = node('section', 'card');
-  audit.append(node('h2', 'section-title', '审计记录'));
-  if (['admin', 'owner'].includes(state.actor.role)) {
-    const records = node('div');
-    const load = async () => {
-      records.replaceChildren(loading('正在读取最近 100 条系统审计记录…'));
-      try {
-        const events = await api('/api/audit');
-        const rows = events.map(event => {
-          const row = node('tr');
-          const changes = node('td');
-          const details = node('details');
-          details.append(node('summary', null, '查看前后值'));
-          details.append(node('pre', 'audit-values', JSON.stringify({ before: event.before_value, after: event.after_value }, null, 2)));
-          changes.append(details);
-          row.append(node('td', null, formatDate(event.occurred_at)), node('td', null, event.action), node('td', 'wrap', event.reason || '未记录原因'), changes);
-          return row;
-        });
-        records.replaceChildren(buildTable('最近系统审计', ['时间', '操作', '原因', '前后值'], rows, '暂无审计记录。'));
-      } catch (error) { records.replaceChildren(errorCard(error.message, load)); }
-    };
-    audit.append(node('p', 'note', '最近 100 条系统记录，跨版本展示。完整审计历史仍保存在数据库中；本页不提供删除。'), button('刷新审计', load, 'button small'), records);
-    void load();
-  } else audit.append(node('p', 'note', '审计记录仅系统管理员及所有者可查看。'));
-  notice.replaceChildren(node('p', null, '异常依据当前来源事实与映射重新计算。请在对应配置或来源中修正，恢复后保留审计；本页不提供绕过校验的手动清除。反馈校验和投递失败尚未合并为统一事项。'));
-  view.replaceChildren(metrics, card, issueCard, audit, notice);
+      if (section !== 'task') impact.append(node('div', 'cell-note', '校验 / 记录时间：' + formatDate(issue.observedAt || issue.firstSeenAt)));
+      actions.append(button('查看详情', event => detail(issue, event.currentTarget), 'row-link link-button'));
+      if (issue.works.length === 1) {
+        const work = issue.works[0]; actions.append(button('查看工单', event => void openTask(work, event.currentTarget), 'row-link link-button anomaly-view-task'));
+        if (isAdmin) {
+          const restoring = work.manualDeletion?.state === 'review' && work.sourcePresence === 'current';
+          if (restoring || (work.manualDeletion?.state !== 'confirmed' && ['missing_unknown','deleted_confirmed'].includes(work.sourcePresence))) actions.append(button(restoring ? '确认恢复跟踪' : '删除', async () => {
+            const version = state.versions.find(v => v.id === work.versionId), management = await managementFor(version.id);
+            const fact = management.items.find(item => item.id === work.id); if (live() && fact) openDeletionReview(version, fact, restoring ? 'restore' : 'confirm');
+          }, restoring ? 'link-button' : 'link-button anomaly-delete'));
+        }
+      }
+      row.append(object, impact, node('td', null, issue.owner), actions); return row;
+    });
+    card.append(buildTable(title, ['异常 / 工单', '问题与影响', '负责处理方', '处理入口'], rows, data.errors?.length ? '读取不完整，不能判断为无异常。' : '当前筛选范围内暂无此类异常。')); page.append(card);
+  }
 }
 
 function placeholderPage(view, title, sub, heading, paragraphs, bullets, actions) {
@@ -2765,6 +2834,7 @@ function showLogin(message) {
   state.versionTaskContext = null;
   state.actor = null;
   state.personnel = new Map();
+  state.anomalies = null;
   $('boot').hidden = true;
   $('app').hidden = true;
   $('login-view').hidden = false;
@@ -2820,7 +2890,7 @@ async function boot() {
       if (current.name === 'action') navigate(actionHash(event.target.value, selectedFunctions(current.raw), current.tab));
       else if (current.name === 'requirements') navigate(requirementsHash(event.target.value));
       else if (current.name === 'people') navigate(peopleHash(current.personId, event.target.value, current.tab));
-      else if (current.name === 'anomalies') navigate('#/anomalies' + (event.target.value ? '?version=' + encodeURIComponent(event.target.value) : ''));
+      else if (current.name === 'anomalies') { const query = new URLSearchParams(location.hash.split('?')[1] || ''); query.delete('offset'); if (event.target.value) query.set('version', event.target.value); else query.delete('version'); navigate('#/anomalies' + (query.size ? '?' + query : '')); }
       else if (event.target.value) navigate(versionHash(event.target.value));
       else navigate('#/versions');
     });

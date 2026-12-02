@@ -1,7 +1,8 @@
+import {readAnomalies,refreshAnomalies} from './anomalies.mjs';
 import {readPersonnel,setPersonnelPosition} from './personnel.mjs';
 import {reviewDeletion} from './manual-deletion.mjs';
 import {readActualTime,saveActualTime} from './actual-time.mjs';
-import {configureFeedback,approveFeedbackReview,refreshFeedbackBatch,feedbackOverview,createFeedbackReader} from './feedback.mjs';
+import {configureFeedback,approveFeedbackReview,refreshFeedbackBatch,refreshFeedbackVersions,feedbackOverview,createFeedbackReader} from './feedback.mjs';
 import {planNotifications,recordNotificationAttempt,notificationOverview} from './notifications.mjs';
 import {managementCatalog,managementResults,changeManagement,verifyMappings} from './management.mjs';
 import { createServer as httpServer } from 'node:http';
@@ -73,55 +74,64 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
       if (!['GET','HEAD'].includes(req.method)) {
         if (req.headers.origin !== config.origin || req.headers['x-csrf-token'] !== actor.csrf) throw new Denied(403,'请求来源或会话校验失败');
       }
+      const reply=async(status,data)=>{
+        if(!['GET','HEAD'].includes(req.method)&&!path.endsWith('/preview')&&path!=='/auth/logout') {
+          try {await refreshAnomalies(pool,config.dingtalk.corpId);}
+          catch {if(data&&typeof data==='object'&&!Array.isArray(data))data={...data,anomalyWarning:'业务操作已完成，异常记录暂未更新，请重试读取异常页'};}
+        }
+        return json(res,status,data);
+      };
+      if(req.method==='GET'&&['/api/anomalies','/api/anomalies/audit'].includes(path))return reply(200,await readAnomalies(pool,actor,{corpId:config.dingtalk.corpId,versionId:url.searchParams.get('version'),kind:url.searchParams.get('kind')||'',audit:path.endsWith('/audit'),offset:Number(url.searchParams.get('offset')||0),from:url.searchParams.get('from')||'',to:url.searchParams.get('to')||''}));
       const feedbackTarget=path.match(/^\/api\/feedback\/versions\/([0-9a-f-]{36})$/i);
-      if(req.method==='GET'&&feedbackTarget)return json(res,200,await feedbackOverview(pool,actor,feedbackTarget[1],Number(url.searchParams.get('offset')??0)));
+      if(req.method==='GET'&&feedbackTarget)return reply(200,await feedbackOverview(pool,actor,feedbackTarget[1],Number(url.searchParams.get('offset')??0)));
       const noticeTarget=path.match(/^\/api\/notifications\/versions\/([0-9a-f-]{36})$/i);
-      if(req.method==='GET'&&noticeTarget)return json(res,200,await notificationOverview(pool,actor,noticeTarget[1]));
-      if(req.method==='POST'&&path==='/api/notifications/plan'){requireRole(actor,'admin');const value=await body(req);if(Object.keys(value).some(k=>!['versionId','formBaseUrl'].includes(k)))throw new Denied(400,'通知计划字段不合法');return json(res,200,await planNotifications(pool,actor,value.versionId,value.formBaseUrl));}
-      if(req.method==='POST'&&path==='/api/notifications/attempt'){requireRole(actor,'admin');const value=await body(req);if(Object.keys(value).some(k=>!['jobId','result','detail'].includes(k)))throw new Denied(400,'通知结果字段不合法');return json(res,200,await recordNotificationAttempt(pool,actor,value.jobId,value.result,value.detail??''));}
+      if(req.method==='GET'&&noticeTarget)return reply(200,await notificationOverview(pool,actor,noticeTarget[1]));
+      if(req.method==='POST'&&path==='/api/notifications/plan'){requireRole(actor,'admin');const value=await body(req);if(Object.keys(value).some(k=>!['versionId','formBaseUrl'].includes(k)))throw new Denied(400,'通知计划字段不合法');return reply(200,await planNotifications(pool,actor,value.versionId,value.formBaseUrl));}
+      if(req.method==='POST'&&path==='/api/notifications/attempt'){requireRole(actor,'admin');const value=await body(req);if(Object.keys(value).some(k=>!['jobId','result','detail'].includes(k)))throw new Denied(400,'通知结果字段不合法');return reply(200,await recordNotificationAttempt(pool,actor,value.jobId,value.result,value.detail??''));}
       if(req.method==='POST'&&path==='/api/feedback/configure'){
-        requireRole(actor,'admin');return json(res,200,await configureFeedback(pool,actor,await body(req),config.teambition?[config.teambition.projectId]:[]));
+        requireRole(actor,'admin');return reply(200,await configureFeedback(pool,actor,await body(req),config.teambition?[config.teambition.projectId]:[]));
       }
       if(req.method==='POST'&&path==='/api/feedback/approve'){
-        requireRole(actor,'admin');return json(res,200,await approveFeedbackReview(pool,actor,await body(req)));
+        requireRole(actor,'admin');return reply(200,await approveFeedbackReview(pool,actor,await body(req)));
       }
       if(req.method==='POST'&&path==='/api/feedback/read'){
         requireRole(actor,'admin');const input=await body(req);
-        if(Object.keys(input).some(k=>!['sourceId','sourceIds','versionId','reason'].includes(k)))throw new Denied(400,'反馈读取字段不合法');
+        if(Object.keys(input).some(k=>!['sourceId','sourceIds','versionId','requests','reason'].includes(k)))throw new Denied(400,'反馈读取字段不合法');
+        if(input.requests!==undefined){if(Object.keys(input).some(k=>!['requests','reason'].includes(k)))throw new Denied(400,'批量反馈读取字段不合法');return reply(200,await refreshFeedbackVersions(pool,actor,input,source,feedbackReader??createFeedbackReader(config)));}
         const sourceIds=Array.isArray(input.sourceIds)?input.sourceIds:[input.sourceId];
-        return json(res,200,await refreshFeedbackBatch(pool,actor,{sourceIds,versionId:input.versionId,reason:input.reason},source,feedbackReader??createFeedbackReader(config)));
+        return reply(200,await refreshFeedbackBatch(pool,actor,{sourceIds,versionId:input.versionId,reason:input.reason},source,feedbackReader??createFeedbackReader(config)));
       }
       const personnel=path.match(/^\/api\/personnel(?:\/([0-9a-f-]{36})(\/history)?)?$/i);
-      if(req.method==='GET'&&personnel)return json(res,200,await readPersonnel(pool,actor,{corpId:config.dingtalk.corpId,versionId:url.searchParams.get('version')||null,personId:personnel[1]??null,history:Boolean(personnel[2]),offset:Number(url.searchParams.get('offset')??0)}));
-      if(req.method==='GET'&&path==='/api/management')return json(res,200,await managementCatalog(pool));
+      if(req.method==='GET'&&personnel)return reply(200,await readPersonnel(pool,actor,{corpId:config.dingtalk.corpId,versionId:url.searchParams.get('version')||null,personId:personnel[1]??null,history:Boolean(personnel[2]),offset:Number(url.searchParams.get('offset')??0)}));
+      if(req.method==='GET'&&path==='/api/management')return reply(200,await managementCatalog(pool));
       const deletionReview=path.match(/^\/api\/management\/versions\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/deletion-review$/i);
-      if(req.method==='POST'&&deletionReview)return json(res,200,await reviewDeletion(pool,actor,deletionReview[1],deletionReview[2],await body(req)));
+      if(req.method==='POST'&&deletionReview)return reply(200,await reviewDeletion(pool,actor,deletionReview[1],deletionReview[2],await body(req)));
       const actualTime=path.match(/^\/api\/management\/versions\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/actual-time$/i);
-      if(actualTime&&req.method==='GET')return json(res,200,await readActualTime(pool,actor,actualTime[1],actualTime[2]));
-      if(actualTime&&req.method==='POST')return json(res,200,await saveActualTime(pool,actor,actualTime[1],actualTime[2],await body(req,65536)));
+      if(actualTime&&req.method==='GET')return reply(200,await readActualTime(pool,actor,actualTime[1],actualTime[2]));
+      if(actualTime&&req.method==='POST')return reply(200,await saveActualTime(pool,actor,actualTime[1],actualTime[2],await body(req,65536)));
       const managementVersion=path.match(/^\/api\/management\/versions\/([0-9a-f-]{36})$/i);
-      if(req.method==='GET'&&managementVersion)return json(res,200,await managementResults(pool,managementVersion[1]));
+      if(req.method==='GET'&&managementVersion)return reply(200,await managementResults(pool,managementVersion[1]));
       if(req.method==='POST'&&['/api/management/preview','/api/management/save','/api/management/verify'].includes(path)){
         requireRole(actor,'admin');const input=await body(req,131072);
-        return json(res,200,path.endsWith('/verify')?await verifyMappings(pool,actor,input):await changeManagement(pool,actor,input,path.endsWith('/save')));
+        return reply(200,path.endsWith('/verify')?await verifyMappings(pool,actor,input):await changeManagement(pool,actor,input,path.endsWith('/save')));
       }
-      if (req.method === 'GET' && path === '/api/me') return json(res,200,actor);
-      if (req.method === 'GET' && path === '/api/status') return json(res,200,{batch:'P09',actualTimeEditing:true,actualTimeBatch:true,sourceConfigured:Boolean(source),pollingEnabled:Boolean(config.teambition?.pollingEnabled),message:'P09 正式页面壳、真实版本列表与任务下钻已接入；完整管理页面仍在开发。'});
+      if (req.method === 'GET' && path === '/api/me') return reply(200,actor);
+      if (req.method === 'GET' && path === '/api/status') return reply(200,{batch:'P09',actualTimeEditing:true,actualTimeBatch:true,sourceConfigured:Boolean(source),pollingEnabled:Boolean(config.teambition?.pollingEnabled),message:'P09 正式页面壳、真实版本列表与任务下钻已接入；完整管理页面仍在开发。'});
       if (req.method === 'GET' && path === '/api/version-people') {
         requireRole(actor,'admin');
-        return json(res,200,(await pool.query('SELECT p.id,p.display_name AS "displayName" FROM people p JOIN identity_mappings i ON i.person_id=p.id WHERE p.active AND i.enabled AND i.confirmed AND i.corp_id=$1 ORDER BY p.display_name,p.id',[config.dingtalk.corpId])).rows);
+        return reply(200,(await pool.query('SELECT p.id,p.display_name AS "displayName" FROM people p JOIN identity_mappings i ON i.person_id=p.id WHERE p.active AND i.enabled AND i.confirmed AND i.corp_id=$1 ORDER BY p.display_name,p.id',[config.dingtalk.corpId])).rows);
       }
       if (req.method === 'GET' && path === '/api/source-candidates') {
         requireRole(actor,'admin');
-        if (!source) return json(res,200,[]);
-        if (source.listVersions) return json(res,200,await source.listVersions());
+        if (!source) return reply(200,[]);
+        if (source.listVersions) return reply(200,await source.listVersions());
         const choices=[];
         for (const group of source.candidates ?? []) for (const versionId of group.versionIds) choices.push(await source.getVersion(group.projectId,versionId));
-        return json(res,200,choices);
+        return reply(200,choices);
       }
       if (req.method === 'GET' && path === '/api/versions') {
         const rows = await pool.query(`SELECT v.id,v.source_version_id AS "sourceVersionId",v.display_name AS "displayName",v.lifecycle,v.sync_start_at AS "syncStartAt",v.enrolled_at AS "enrolledAt",v.owner_id AS "ownerId",person.display_name AS "ownerName",p.teambition_project_id AS "projectId",p.display_name AS "projectName",s.last_status AS "syncStatus",s.last_success_at AS "lastSuccessAt",s.last_error_code AS "lastErrorCode",s.next_due_at AS "nextDueAt",s.failure_count AS "failureCount",EXISTS(SELECT 1 FROM identity_mappings oi JOIN people op ON op.id=oi.person_id WHERE oi.person_id=v.owner_id AND oi.enabled AND oi.confirmed AND op.active AND oi.corp_id=p.corp_id) AS "ownerConfirmed",b.unique_id_prefix AS "uniqueIdPrefix",p.config_version AS "configVersion",b.verified_at AS "bindingVerifiedAt" FROM managed_versions v JOIN source_projects p ON p.id=v.source_project_id LEFT JOIN people person ON person.id=v.owner_id LEFT JOIN source_sync_states s ON s.managed_version_id=v.id LEFT JOIN source_bindings b ON b.source_project_id=p.id ORDER BY v.enrolled_at,v.id`);
-        return json(res,200,rows.rows);
+        return reply(200,rows.rows);
       }
       if (req.method === 'POST' && path === '/api/versions') {
         requireRole(actor,'admin');
@@ -129,7 +139,7 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         if (Object.keys(value).some(k=>!['projectId','versionId','ownerId','reason'].includes(k)) || !/^[a-f0-9]{24}$/.test(value.projectId ?? '') || !/^[a-f0-9]{24}$/.test(value.versionId ?? '') || typeof value.reason!=='string' || !value.reason.trim() || value.reason.length>500) throw new Denied(400,'请核对项目、迭代和纳入原因');
         if (!source) throw new Denied(503,'来源读取尚未配置');
         const verified = await (source.getSelectableVersion ? source.getSelectableVersion(value.projectId,value.versionId) : source.getVersion(value.projectId,value.versionId));
-        return json(res,201,await enrollVersion(pool,{...verified,corpId:config.dingtalk.corpId,ownerId:value.ownerId,reason:value.reason},actor.id));
+        return reply(201,await enrollVersion(pool,{...verified,corpId:config.dingtalk.corpId,ownerId:value.ownerId,reason:value.reason},actor.id));
       }
       const taskTarget = path.match(/^\/api\/versions\/([0-9a-f-]{36})\/tasks$/i);
       if (req.method === 'GET' && taskTarget) {
@@ -138,7 +148,7 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         if (!(await pool.query('SELECT 1 FROM managed_versions WHERE id=$1',[taskTarget[1]])).rowCount) throw new Denied(404,'版本不存在');
         const total=(await pool.query('SELECT count(*)::int AS count FROM work_items WHERE managed_version_id=$1 AND source_presence<>\'out_of_scope\' AND (manual_deletion->>\'state\') IS DISTINCT FROM \'confirmed\'',[taskTarget[1]])).rows[0].count;
         const rows=await pool.query(`SELECT w.source_task_id AS "sourceTaskId",w.visible_key AS "visibleKey",w.title,w.type_name AS "typeName",w.category,w.function_name AS "functionName",w.function_resolution AS "functionResolution",w.parent_source_task_id AS "parentSourceTaskId",parent.visible_key AS "parentVisibleKey",w.source_status_id AS "sourceStatusId",w.raw_status AS "rawStatus",w.availability,w.source_presence AS "sourcePresence",w.history_status AS "historyStatus",w.structure_issues AS "structureIssues",w.last_synced_at AS "lastSyncedAt" FROM work_items w LEFT JOIN work_items parent ON parent.managed_version_id=w.managed_version_id AND parent.source_task_id=w.parent_source_task_id WHERE w.managed_version_id=$1 AND w.source_presence<>'out_of_scope' AND (w.manual_deletion->>'state') IS DISTINCT FROM 'confirmed' ORDER BY w.source_task_id LIMIT 100 OFFSET $2`,[taskTarget[1],offset]);
-        return json(res,200,{items:rows.rows,total,nextOffset:offset+rows.rowCount<total ? offset+rows.rowCount : null});
+        return reply(200,{items:rows.rows,total,nextOffset:offset+rows.rowCount<total ? offset+rows.rowCount : null});
       }
       const historyTarget=path.match(/^\/api\/versions\/([0-9a-f-]{36})\/tasks\/([a-zA-Z0-9_-]{1,200})\/history$/);
       if(req.method==='GET' && historyTarget) {
@@ -154,7 +164,7 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
           total=(await pool.query('SELECT count(*)::int AS count FROM source_observations WHERE work_item_id=$1',[found.id])).rows[0].count;
           result=await pool.query('SELECT observed_at AS "observedAt",source_updated_at AS "sourceUpdatedAt",facts FROM source_observations WHERE work_item_id=$1 ORDER BY observed_at,id LIMIT 100 OFFSET $2',[found.id,offset]);
         }
-        return json(res,200,{kind,total,items:result.rows,nextOffset:offset+result.rowCount<total?offset+result.rowCount:null});
+        return reply(200,{kind,total,items:result.rows,nextOffset:offset+result.rowCount<total?offset+result.rowCount:null});
       }
       const syncTarget = path.match(/^\/api\/versions\/([0-9a-f-]{36})\/sync$/i);
       if (req.method === 'POST' && syncTarget) {
@@ -162,31 +172,31 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         const value=await body(req);
         if (Object.keys(value).some(k=>k!=='reason')) throw new Denied(400,'同步字段不合法');
         if (!source) throw new Denied(503,'来源读取尚未配置');
-        return json(res,200,await syncVersion(pool,syncTarget[1],binding=>{
+        return reply(200,await syncVersion(pool,syncTarget[1],binding=>{
           if (binding.corpId!==config.dingtalk.corpId) throw new Error('来源企业不匹配');
           return source.read(binding);
         },{actorId:actor.id,reason:value.reason,intervalSeconds:config.teambition?.pollIntervalSeconds??900}));
       }
       if (req.method === 'POST' && path === '/auth/logout') {
-        await logout(pool,jar.vpm_session); res.setHeader('Set-Cookie',cookie(config,'vpm_session','',0)); return json(res,200,{ok:true});
+        await logout(pool,jar.vpm_session); res.setHeader('Set-Cookie',cookie(config,'vpm_session','',0)); return reply(200,{ok:true});
       }
       const positionTarget=path.match(/^\/api\/personnel\/([0-9a-f-]{36})\/position$/i);
-      if(req.method==='PATCH'&&positionTarget)return json(res,200,await setPersonnelPosition(pool,actor,positionTarget[1],await body(req),config.dingtalk.corpId));
-      if (req.method === 'GET' && path === '/api/access') { requireRole(actor,'owner'); return json(res,200,await listPeople(pool,actor.id)); }
+      if(req.method==='PATCH'&&positionTarget)return reply(200,await setPersonnelPosition(pool,actor,positionTarget[1],await body(req),config.dingtalk.corpId));
+      if (req.method === 'GET' && path === '/api/access') { requireRole(actor,'owner'); return reply(200,await listPeople(pool,actor.id)); }
       if (req.method === 'GET' && path === '/api/audit') {
         requireRole(actor,'admin');
         const events = await pool.query('SELECT id,actor_id,subject_id,action,before_value,after_value,reason,occurred_at FROM audit_events ORDER BY id DESC LIMIT 100');
-        return json(res,200,events.rows);
+        return reply(200,events.rows);
       }
       if (req.method === 'POST' && path === '/api/identities') {
         requireRole(actor,'admin');
-        return json(res,201,await createIdentity(pool,actor.id,await body(req),config.dingtalk.corpId));
+        return reply(201,await createIdentity(pool,actor.id,await body(req),config.dingtalk.corpId));
       }
       const target = path.match(/^\/api\/(access|identities)\/([0-9a-f-]+)$/i);
       if (req.method === 'PATCH' && target) {
         const kind = target[1] === 'access' ? 'access' : 'identity';
         requireRole(actor,kind === 'access' ? 'owner' : 'admin');
-        return json(res,200,await changePerson(pool,actor.id,target[2],await body(req),kind));
+        return reply(200,await changePerson(pool,actor.id,target[2],await body(req),kind));
       }
       throw new Denied(404,'入口不存在');
     } catch (error) {

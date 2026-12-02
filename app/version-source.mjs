@@ -99,7 +99,7 @@ async function authorizeSync(client,versionId,actorId,lock=true) {
 export function syncScheduledVersion(pool,versionId,readSource,intervalSeconds) {
   return syncVersion(pool,versionId,readSource,{actorId:scheduledActor,reason:'系统轮询：受控来源同步与对账',intervalSeconds});
 }
-export async function syncVersion(pool, versionId, readSource, {actorId,reason:why,intervalSeconds=900} = {}) {
+export async function syncVersion(pool, versionId, readSource, {actorId,reason:why,intervalSeconds=900,includeActivities=true} = {}) {
   if(!Number.isInteger(intervalSeconds)||intervalSeconds<60||intervalSeconds>86400)throw new Denied(400,'同步间隔不合法');
   if (!uuid(versionId)) throw new Denied(400,'版本标识不合法'); reason(why);
   return transaction(pool,async client => {
@@ -113,15 +113,16 @@ export async function syncVersion(pool, versionId, readSource, {actorId,reason:w
     // Source reads can outlast the polling interval; completion and retry clocks must not use transaction now().
     const runId=randomUUID();
     const startedAt = new Date(); let snapshot,items,errorCode;
-    try { snapshot = await readSource({projectId:version.projectId,sourceVersionId:version.source_version_id,corpId:version.corpId,knownTaskIds:knownIds}); }
+    try { snapshot = await readSource({projectId:version.projectId,sourceVersionId:version.source_version_id,corpId:version.corpId,knownTaskIds:knownIds,includeActivities}); }
     catch { errorCode = 'SOURCE_READ_FAILED'; }
+    if(!errorCode&&!includeActivities){snapshot={...snapshot};delete snapshot.activities;}
     if (!errorCode) { try { items = validateSnapshot(snapshot);validateHistory(snapshot,items,knownIds); } catch { errorCode = 'SOURCE_STRUCTURE_INVALID'; } }
     // Recheck under the same security lock as revocation before committing any source facts.
     await authorizeSync(client,versionId,actorId);
     if (errorCode) {
       await client.query("INSERT INTO source_sync_runs(id,managed_version_id,started_at,finished_at,status,error_code,error_detail) VALUES($1,$2,$3,clock_timestamp(),'failed',$4,$5)",[runId,versionId,startedAt,errorCode,'本次同步失败，已有事实保留']);
       await client.query("UPDATE source_sync_states SET last_attempt_at=$2,last_status='failed',last_error_code=$3,last_error_detail=$4 WHERE managed_version_id=$1",[versionId,startedAt,errorCode,'本次同步失败，已有事实保留']);
-      await client.query("UPDATE source_sync_states SET next_due_at=clock_timestamp()+LEAST($2,60*power(2,LEAST(failure_count,8)))::integer * interval '1 second',failure_count=failure_count+1 WHERE managed_version_id=$1",[versionId,intervalSeconds]);
+      if(includeActivities)await client.query("UPDATE source_sync_states SET next_due_at=clock_timestamp()+LEAST($2,60*power(2,LEAST(failure_count,8)))::integer * interval '1 second',failure_count=failure_count+1 WHERE managed_version_id=$1",[versionId,intervalSeconds]);
       await revalidateFeedback(client);
       await audit(client,actorId,'version.sync.failed',{versionId,errorCode},why);
       return {status:'failed',errorCode,importedCount:0};
@@ -140,11 +141,11 @@ export async function syncVersion(pool, versionId, readSource, {actorId,reason:w
     await persistHistory(client,version,items,snapshot);
     await client.query("INSERT INTO source_sync_runs(id,managed_version_id,started_at,finished_at,status,imported_count) VALUES($1,$2,$3,clock_timestamp(),'succeeded',$4)",[runId,versionId,startedAt,items.length]);
     await client.query("UPDATE source_sync_states SET last_attempt_at=$2,last_success_at=clock_timestamp(),last_status='succeeded',last_error_code=NULL,last_error_detail=NULL WHERE managed_version_id=$1",[versionId,startedAt]);
-    await client.query("UPDATE source_sync_states SET cursor=$2,failure_count=0,next_due_at=clock_timestamp()+$3::integer * interval '1 second' WHERE managed_version_id=$1",[versionId,runId,intervalSeconds]);
+    if(includeActivities)await client.query("UPDATE source_sync_states SET cursor=$2,failure_count=0,next_due_at=clock_timestamp()+$3::integer * interval '1 second' WHERE managed_version_id=$1",[versionId,runId,intervalSeconds]);
     const result = {status:'succeeded',importedCount:items.length,issueCount:items.filter(i=>i.structureIssues.length).length,...(snapshot.reconciliations?.length?{reconciledCount:snapshot.reconciliations.length}:{})};
     await revalidateFeedback(client);
-    await refreshActualTimeCorrections(client,versionId);
-    await audit(client,actorId,'version.sync.succeeded',{versionId,...result},why);
+    if(includeActivities)await refreshActualTimeCorrections(client,versionId);
+    await audit(client,actorId,'version.sync.succeeded',{versionId,...result,includeActivities},why);
     return result;
   });
 }

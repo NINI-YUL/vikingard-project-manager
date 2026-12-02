@@ -79,6 +79,11 @@ function management(index) {
     optimizations: [], concurrency: { threshold: 3, attention: [], excluded: 0 }, sourceSnapshotAt: '2026-11-23T02:00:00Z', calculatedAt: '2026-11-23T02:05:00Z', revision: 1
   };
 }
+let anomalyOverride = null;
+function anomalyFixture(versionId) {
+ const items = versionIds.flatMap((id,index)=>(anomalyOverride?anomalyOverride(index):management(index).items).filter(item=>item.issues?.length).map((item,n)=>({id:'issue-'+index+'-'+n,number:'EX-'+index+n,section:'task',kind:'工单结构异常',object:item.title,impact:item.issues.join('；'),owner:'系统管理员',guide:'核对来源后重新同步',versionIds:[id],versionName:versions[index].displayName,firstSeenAt:'2026-11-23T02:00:00Z',works:[{id:item.id,sourceTaskId:item.sourceTaskId,number:'Viking-'+(item.key||'107541'),title:item.title,versionId:id,versionName:versions[index].displayName,manualDeletion:item.manualDeletion,sourcePresence:item.sourcePresence}]}))).filter(item=>!versionId||item.versionIds.includes(versionId));
+ return {items,types:['工单结构异常'],metrics:{pending:items.length,affected:items.length,knownAffected:items.length,pendingMappings:0},perVersion:versionIds.map(id=>({versionId:id,pending:items.filter(i=>i.versionIds.includes(id)).length,affected:items.filter(i=>i.versionIds.includes(id)).length,types:[['工单结构异常',items.filter(i=>i.versionIds.includes(id)).length]]})),errors:[]};
+}
 const tasks = Array.from({ length: 101 }, (_, index) => ({
   sourceTaskId: 'task-' + index, title: '测试任务 ' + index, visibleKey: String(107542 + index), parentVisibleKey: '107541', parentSourceTaskId: 'root',
   typeName: '子需求', functionName: 'UI界面', sourcePresence: 'current', lastSyncedAt: '2026-11-26T07:25:00Z', structureIssues: [], rawStatus: '开发中'
@@ -115,6 +120,8 @@ const calendarFixture = {
       let data;
       if (url.pathname === '/api/me') data = { id: 'test', displayName: '测试用户', role: 'viewer' };
       else if (url.pathname === '/api/versions') data = versions;
+      else if (url.pathname === '/api/anomalies') data = anomalyFixture(url.searchParams.get('version'));
+      else if (url.pathname === '/api/anomalies/audit') data = { items: [{ id:'audit-1', occurredAt:'2026-11-23T02:00:00Z', action:'management.calendar', object:'隔离验证', actor:'管理员', result:'已记录' }], types:[], nextOffset:null };
       else if (url.pathname === '/api/status') data = { pollingEnabled: false, actualTimeEditing: true, actualTimeBatch: true };
       else if (url.pathname === '/api/management') data = {
         revision: 1, functions: ['UI界面', 'UI图标', '客户端'], semantics: { not_started: '未开始', developing: '开发中' },
@@ -244,7 +251,7 @@ const calendarFixture = {
     await page.getByRole('link', { name: '数据待处理', exact: true }).click();
     await page.getByRole('region', { name: '数据待处理汇总' }).waitFor();
     assert.equal(await page.locator('#function-filter').isVisible(), false);
-    assert.match(await page.locator('#view').innerText(), /结构待核对/);
+    assert.match(await page.locator('#view').innerText(), /工单结构异常/);
     await page.getByRole('link', { name: '风险与到期', exact: true }).click();
     await page.locator('.action-grid').waitFor();
     assert.equal(await metric(3).innerText(), '0');
@@ -845,28 +852,36 @@ const calendarFixture = {
       identityWrites.push(route.request().postDataJSON()); await route.fulfill({ json: { id: 'new-fake-person', role: 'none' } });
     });
     await page.route('**/api/audit', route => route.fulfill({ json: [{ id: '1', action: 'management.calendar', reason: '隔离验证', occurred_at: '2026-11-23T02:00:00Z', before_value: null, after_value: { working: true } }] }));
-    const syncCalls = [];
+    const syncCalls = []; let syncMode = 'success';
     await page.route('**/api/versions/*/sync', async route => {
       assert.equal(route.request().method(), 'POST');
       assert.equal(route.request().headers()['x-csrf-token'], 'fake-csrf');
       assert.equal(route.request().postDataJSON().reason, '顶部按钮手动获取最新 TB 工单状态');
       syncCalls.push(new URL(route.request().url()).pathname.split('/').at(-2));
+      const id=new URL(route.request().url()).pathname.split('/').at(-2);
+      if(syncMode==='busy' || syncMode==='conflict') {
+        expectedHttpFailures.set(route.request().url(),409);
+        return route.fulfill({status:409,json:{error:syncMode==='busy'?'该版本正在同步，请稍后刷新':'版本负责人尚未确认或身份无效，自动同步暂停'}});
+      }
+      if(syncMode==='mixed'&&id===versionIds[0]) {expectedHttpFailures.set(route.request().url(),409);return route.fulfill({status:409,json:{error:'该版本正在同步，请稍后刷新'}});}
+      if(syncMode==='read-failed'||syncMode==='mixed')return route.fulfill({json:{status:'failed',errorCode:'SOURCE_READ_FAILED'}});
+      if(syncMode==='structure-failed')return route.fulfill({json:{status:'failed',errorCode:'SOURCE_STRUCTURE_INVALID'}});
       await route.fulfill({ json: { status: 'succeeded', importedCount: 6, issueCount: 0 } });
     });
-    const feedbackCalls = [];
+    const feedbackCalls = []; let feedbackBatchCalls = 0;
     let feedbackMode = 'success';
     await page.route('**/api/feedback/versions/*', route => route.fulfill({ json: { sources: feedbackMode === 'no-source' ? [] : [{ id: 'enabled-source', enabled: true }, { id: 'disabled-source', enabled: false }] } }));
     await page.route('**/api/feedback/read', async route => {
       assert.equal(route.request().method(), 'POST');
       assert.equal(route.request().headers()['x-csrf-token'], 'fake-csrf');
       const input = route.request().postDataJSON();
-      assert.deepEqual(input.sourceIds, ['enabled-source']);
+      for(const request of input.requests)assert.deepEqual(request.sourceIds, ['enabled-source']);
       assert.equal(input.reason, '顶部按钮手动获取最新反馈并核对当前 TB 事实');
-      feedbackCalls.push(input);
+      feedbackBatchCalls++; feedbackCalls.push(...input.requests);
       await wait(100);
-      const failed = feedbackMode === 'failed' || (feedbackMode === 'partial' && input.versionId === versionIds[1]);
+      const failed = feedbackMode === 'failed';
       if (failed) expectedHttpFailures.set(route.request().url(), 503);
-      await route.fulfill(failed ? { status: 503, json: { error: '测试反馈来源读取失败；未导入本轮记录' } } : { json: { readCount: 3 } });
+      await route.fulfill(failed ? { status: 503, json: { error: '测试反馈来源读取失败；未导入本轮记录' } } : { json: { results: input.requests.map(request => ({versionId:request.versionId,readCount:3,...(feedbackMode==='partial'&&request.versionId===versionIds[1]?{error:'测试反馈来源读取失败；未导入本轮记录',status:503}:{})})) } });
     });
     let ownerReads = 0;
     await page.route('**/api/management/versions/*', async route => {
@@ -912,6 +927,21 @@ const calendarFixture = {
     await page.waitForFunction(() => !document.querySelector('#tb-sync').disabled);
     assert.deepEqual(syncCalls, [...versionIds, versionIds[0]]);
     assert.match(await page.locator('#message').innerText(), /同步 6 张工单/);
+    for(const [mode,expected,isError] of [
+      ['busy',/0 个版本同步成功；1 个版本正在同步，本次跳过；0 个版本同步失败/,false],
+      ['conflict',/浏览器测试版本 1：409：版本负责人尚未确认或身份无效/,true],
+      ['read-failed',/浏览器测试版本 1：TB 来源读取未完成/,true],
+      ['structure-failed',/浏览器测试版本 1：来源数据校验未通过/,true]
+    ]) {
+      syncMode=mode;await page.getByRole('button',{name:'获取最新TB',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('#tb-sync').disabled);
+      assert.match(await page.locator('#message').innerText(),expected);assert.equal(await page.locator('#message').evaluate(e=>e.classList.contains('error')),isError);
+    }
+    await page.selectOption('#version-select','');syncMode='mixed';
+    await page.getByRole('button',{name:'获取最新TB',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('#tb-sync').disabled);
+    assert.match(await page.locator('#message').innerText(),/0 个版本同步成功；1 个版本正在同步，本次跳过；1 个版本同步失败/);
+    assert.match(await page.locator('#message').innerText(),/浏览器测试版本 2：TB 来源读取未完成/);
+    syncMode='success';await page.selectOption('#version-select',versionIds[0]);
+
     assert.equal(await page.locator('#feedback-sync').isVisible(), true);
     assert.equal(await page.locator('#tb-sync + #feedback-sync').count(), 1);
     await page.getByRole('button', { name: '获取最新反馈', exact: true }).click();
@@ -922,7 +952,7 @@ const calendarFixture = {
     await page.selectOption('#version-select', '');
     await page.getByRole('button', { name: '获取最新反馈', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('#feedback-sync').disabled);
-    assert.deepEqual(feedbackCalls.map(c=>c.versionId), [versionIds[0],...versionIds]);
+    assert.deepEqual(feedbackCalls.map(c=>c.versionId), [versionIds[0],...versionIds]);assert.equal(feedbackBatchCalls,2,'one HTTP request per click, including all versions');
     assert.match(await page.locator('#message').innerText(), /2\/2 个版本完成/);
     feedbackMode = 'partial';
     await page.getByRole('button', { name: '获取最新反馈', exact: true }).click();
@@ -1206,16 +1236,19 @@ const calendarFixture = {
     await page.locator('.config-v2-nav').filter({ hasText: '人员与通知' }).click();
     await page.getByRole('region', { name: '人员与权限', exact: true }).waitFor();
     await page.getByRole('link', { name: /^异常与审计/ }).click();
-    await page.getByRole('region', { name: '最近系统审计', exact: true }).waitFor();
+    await page.getByRole('tab', { name: '审计记录', exact: true }).click();
+    await page.getByRole('region', { name: '处理与变更记录', exact: true }).waitFor();
     assert.match(await page.locator('#view').innerText(), /隔离验证/);
-    const anomalyTable = page.getByRole('region', { name: '当前异常工单', exact: true });
-    assert.deepEqual(await anomalyTable.locator('thead th').allTextContents(), ['工单编号', '工单 / 版本', '问题与影响', '处理入口']);
-    assert.equal(await anomalyTable.locator('tbody tr').first().locator('td').first().innerText(), 'Viking-107541');
-    assert.match(await anomalyTable.locator('tbody tr').first().locator('td').first().getByRole('link').getAttribute('href'), /task=root/);
+    await page.getByRole('tab', { name: '待处理异常', exact: true }).click();
+    const anomalyTable = page.getByRole('region', { name: '异常工单明细', exact: true });
+    await anomalyTable.waitFor();
+    assert.deepEqual(await anomalyTable.locator('thead th').allTextContents(), ['异常 / 工单', '问题与影响', '负责处理方', '处理入口']);
+    assert.match(await anomalyTable.locator('tbody tr').first().locator('td').first().innerText(), /Viking-107541/);
+    assert.equal(await anomalyTable.locator('tbody tr').first().getByRole('button', { name:'Viking-107541', exact:true }).count(), 1);
     const anomalyUrl = page.url();
     const anomalyRow = anomalyTable.locator('tbody tr').first();
-    for (const index of [0, 1, 3]) {
-      const trigger = anomalyRow.locator('td').nth(index).getByRole('link').first();
+    for (const [index, name] of ['Viking-107541', 'root', '查看工单'].entries()) {
+      const trigger = anomalyRow.getByRole('button', {name, exact:true});
       await trigger.click();
       const drawer = page.getByRole('dialog', { name: '任务详情', exact: true });
       await drawer.waitFor();
@@ -1260,14 +1293,15 @@ const calendarFixture = {
         await route.fulfill({ json: { saved: true } });
       }
     });
+    anomalyOverride = index => index || ['confirmed','restored'].includes(deletionState) ? [] : [{ ...fact('missing-task','standalone',null,null), id:'manual-item', key:'107055', title:'人工删除浏览器验证', sourcePresence:deletionState==='missing'?'missing_unknown':'current', issues:[deletionState==='missing'?'来源缺失，原因不明':'曾人工确认删除，来源已重新可读，请复核'], manualDeletion:deletionState==='review'?{state:'review',reason:'已人工核对删除'}:null }];
     await page.reload();
     const manualDelete = page.getByRole('button', { name: '删除', exact: true });
     await manualDelete.waitFor();
     for (const width of [375, 768, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       const position = await manualDelete.evaluate(button => {
-        const view = button.closest('td').querySelector('a').getBoundingClientRect(), bounds = button.getBoundingClientRect();
-        const viewLink = button.closest('td').querySelector('a');
+        const view = button.closest('td').querySelector('.anomaly-view-task').getBoundingClientRect(), bounds = button.getBoundingClientRect();
+        const viewLink = button.closest('td').querySelector('.anomaly-view-task');
         const range = document.createRange(); range.selectNodeContents(viewLink);
         return { below: bounds.top >= view.bottom, aligned: Math.abs(bounds.left - view.left) < 1, size: getComputedStyle(button).fontSize, viewLines: range.getClientRects().length };
       });
@@ -1294,7 +1328,7 @@ const calendarFixture = {
     deletionFailure = false;
     await deletionDialog.getByRole('button', { name: '确认已删除', exact: true }).click();
     await deletionDialog.waitFor({ state: 'detached' });
-    await page.getByRole('region', { name: '当前异常工单', exact: true }).waitFor();
+    await page.getByRole('region', { name: '异常工单明细', exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('#view').textContent.includes('人工删除浏览器验证'));
     assert.deepEqual(deletionWrites.at(-1), { action: 'confirm', reason: '已人工核对删除', confirmed: true });
     deletionState = 'review'; await page.reload();
@@ -1308,7 +1342,7 @@ const calendarFixture = {
     deletionState = 'missing';
     await page.route('**/api/me', route => route.fulfill({ json: { id: 'viewer', displayName: '查看者', role: 'viewer', csrf: 'fake-csrf' } }));
     await page.reload();
-    await page.getByRole('region', { name: '当前异常工单', exact: true }).waitFor();
+    await page.getByRole('region', { name: '异常工单明细', exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: '删除', exact: true }).count(), 0, 'viewer has no deletion entry');
     assert.deepEqual(errors, []);
     for (const message of consoleErrors) {
