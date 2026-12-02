@@ -1,2 +1,8 @@
 # Preserve applied migration bytes across checkouts; checksums must not drift.
 migrations/*.sql -text
+
+# Historical review artifacts retain source bytes for archive-manifest checks.
+docs/prototypes/history-query-prototype.html -text
+docs/prototypes/requirement-detail-style-preview.html -text
+docs/prototypes/version-scope-prototype.html -text
+docs/prototypes/review-evidence-20261202/* -text

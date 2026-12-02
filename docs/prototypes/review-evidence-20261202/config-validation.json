@@ -1,0 +1,18 @@
+{
+  "v1ConfigurationStates": 9,
+  "preservedV2Pages": [
+    "action center",
+    "versions",
+    "requirements",
+    "personnel"
+  ],
+  "ruleSave": true,
+  "mappingRecoveryFailureRetry": true,
+  "actualTimeSave": true,
+  "widths": [
+    1600,
+    1100,
+    390
+  ],
+  "errors": []
+}
