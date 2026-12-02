@@ -62,7 +62,7 @@ export async function refreshFeedbackBatch(pool,actor,{sourceIds,versionId,reaso
     const synced=await syncVersion(pool,versionId,binding=>{
       if(binding.corpId!==first.corp_id||binding.projectId!==first.teambition_project_id)throw new Error('来源范围不匹配');
       return source.read(binding);
-    },{actorId:actor.id,reason:'反馈入库前重新核对当前 Teambition 事实'});
+    },{actorId:actor.id,reason:'反馈入库前重新核对当前 Teambition 事实',includeActivities:false});
     if(synced.status!=='succeeded')throw new Denied(409,'当前任务来源读取失败，未导入本轮反馈');
     await requireCurrentRole(client,actor.id,'admin');
     let readCount=0;
@@ -76,6 +76,25 @@ export async function refreshFeedbackBatch(pool,actor,{sourceIds,versionId,reaso
     await revalidateFeedback(client);
     return {readCount,sourceCount:records.length};
   });
+}
+
+// Share this request's reads and failures; never cache feedback across user refreshes.
+export async function refreshFeedbackVersions(pool,actor,{requests,reason},source,readRecords) {
+ if(!Array.isArray(requests)||!requests.length||requests.length>100||!text(reason,500)||requests.some(r=>!r||Object.keys(r).some(k=>!['versionId','sourceIds'].includes(k))||!uuid(r.versionId)||!Array.isArray(r.sourceIds)||!r.sourceIds.length||r.sourceIds.some(id=>!uuid(id)))||new Set(requests.map(r=>r.versionId)).size!==requests.length)throw new Denied(400,'需要明确且不重复的反馈版本和来源');
+ const reads=new Map(),results=[];
+ const sharedReader=table=>{
+  const key=JSON.stringify([table.baseId,table.sheetId]);
+  if(!reads.has(key))reads.set(key,Promise.resolve().then(()=>readRecords(table)));
+  return reads.get(key);
+ };
+ for(const request of requests) {
+  try {results.push({versionId:request.versionId,...await refreshFeedbackBatch(pool,actor,{...request,reason},source,sharedReader)});}
+  catch(error) {
+   if(error.status===401||error.status===403)throw error;
+   results.push({versionId:request.versionId,error:error instanceof Denied?error.message:'反馈读取未完成，请重试',status:error instanceof Denied?error.status:503});
+  }
+ }
+ return {results};
 }
 
 export async function refreshFeedback(pool,actor,input,source,readRecords) {

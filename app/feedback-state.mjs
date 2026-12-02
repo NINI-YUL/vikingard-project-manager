@@ -7,9 +7,18 @@ import {validateFeedback} from '../scripts/dingtalk-feedback-readonly-check.mjs'
 
 const hash=value=>digest(JSON.stringify(canonical(value)));
 const milliseconds=value=>value == null ? null : new Date(value).getTime();
+export function feedbackDisposition(raw) {
+ const field=raw?.fields?.['废弃'];
+ const value=typeof field==='string'?field.trim():field&&typeof field==='object'&&!Array.isArray(field)&&typeof field.name==='string'?field.name.trim():field;
+ if(value==null||value==='')return 'active';
+ if(value==='已废弃')return 'discarded';
+ return value==='有效'?'active':'unknown';
+}
+
 export function evaluateFeedback(record,raw,context) {
   const {task,items,version,sync,prefix,mapping,source,periods,status}=context;
   const reasons=[];
+  if(feedbackDisposition(raw)!=='active')reasons.push('废弃字段值无法确认，请使用空值、有效或已废弃');
   if(!record.source_present)reasons.push('原始来源记录当前缺失，待复核');
   if(!task)reasons.push('任务编号未唯一关联受控范围内的稳定任务');
   if(!source.enabled)reasons.push('反馈来源已停用');
@@ -102,11 +111,17 @@ export async function revalidateFeedback(client,versionId=null) {
 }
 export async function persistFeedback(client,source,records,{revalidate=true,versionId=null}={}) {
   if(!Array.isArray(records)||records.length>10000||Buffer.byteLength(JSON.stringify(records))>8*1024*1024)throw new Error('反馈读取范围不合法');
+  await client.query('SELECT pg_advisory_xact_lock(184112,6)');
   await client.query('UPDATE feedback_records SET source_present=false WHERE source_id=$1',[source.id]);
-  const ids=new Set();
+  const ids=new Set(),discarded=[];
   for(const raw of records) {
     if(typeof raw?.id!=='string'||!raw.id||raw.id.length>200||ids.has(raw.id))throw new Error('反馈记录标识缺失或重复');
     ids.add(raw.id);
+    if(feedbackDisposition(raw)==='discarded')discarded.push(raw.id);
+  }
+  if(discarded.length)await client.query('SELECT forget_discarded_feedback($1,$2::text[])',[source.id,discarded]);
+  for(const raw of records) {
+    if(feedbackDisposition(raw)==='discarded')continue;
     const created=Number.isSafeInteger(raw.createdTime)&&raw.createdTime>0?raw.createdTime:null;
     await client.query('INSERT INTO feedback_records(id,source_id,source_record_id,created_time,created_by_union_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(source_id,source_record_id) DO NOTHING',[randomUUID(),source.id,raw.id,created,raw.createdBy?.unionId??null]);
     const record=(await client.query('SELECT id FROM feedback_records WHERE source_id=$1 AND source_record_id=$2',[source.id,raw.id])).rows[0];
@@ -116,5 +131,5 @@ export async function persistFeedback(client,source,records,{revalidate=true,ver
     await client.query('UPDATE feedback_records SET latest_revision_id=$2,source_present=true WHERE id=$1',[record.id,revision.id]);
   }
   if (revalidate) await revalidateFeedback(client,versionId);
-  return {readCount:records.length};
+  return {readCount:records.length-discarded.length};
 }

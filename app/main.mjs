@@ -12,6 +12,7 @@ try {
   await pool.query('SELECT next_due_at FROM source_sync_states LIMIT 0');
   await pool.query('SELECT revision FROM management_state WHERE id=1');
   await pool.query('SELECT state FROM current_feedback LIMIT 0');
+  await pool.query("SELECT 'forget_discarded_feedback(uuid,text[])'::regprocedure");
   await pool.query('SELECT status FROM notification_jobs LIMIT 0');
   await pool.query('SELECT id FROM actual_time_corrections LIMIT 0');
   await pool.query('SELECT manual_deletion FROM work_items LIMIT 0');

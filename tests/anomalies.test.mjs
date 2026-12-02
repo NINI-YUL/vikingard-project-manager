@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {anomalyCandidates,readAnomalies,refreshAnomalies} from '../app/anomalies.mjs';
+import {anomalyCandidates,anomalyImpact,readAnomalies,refreshAnomalies} from '../app/anomalies.mjs';
 import {poolFor,migrate} from '../app/database.mjs';
 import {readJson} from '../app/config.mjs';
 import {bootstrap,establishSession,authenticate} from '../app/security.mjs';
@@ -25,16 +25,145 @@ test('anomaly candidates group shared mappings, retain task identity, and distin
  assert.deepEqual(notices.map(i=>i.kind).sort(),['投递失败','投递结果待核对']);
  assert.equal(notices[0].works[0].number,'Viking-1');
  const ended=context([{...work('1'),semantic:'delivered'}]);assert.deepEqual(anomalyCandidates([ended],[mapping],[{record_id:'old',source_present:true,source_project_id:'project',version_id:'v',work_item_id:'1',verdict:'reject',reasons:['任务已终态']}],[jobs[1]]),[],'ended work does not turn formerly valid feedback or obsolete notifications into active issues');
- const feedback=[{record_id:'bad',source_present:true,source_project_id:'project',verdict:'reject',reasons:['工单编号待核对']},{record_id:'approved',version_id:'v',work_item_id:'1',source_present:true,verdict:'review',approved:true}];
+ const feedback=[{record_id:'bad',source_record_id:'source-feedback-123',created_time:1795680600000,submitted_task_number:'Viking-unknown',submitted_task_title:'原始反馈任务',source_present:true,source_project_id:'project',verdict:'reject',reasons:['工单编号待核对']},{record_id:'approved',version_id:'v',work_item_id:'1',source_present:true,verdict:'review',approved:true}];
  const records=anomalyCandidates([context([work('1')])],[mapping],feedback,[]);
- assert.equal(records.length,1);assert.equal(records[0].unknownAffected,true);assert.equal(records[0].works.length,0);
+ assert.equal(records.length,1);assert.equal(records[0].sourceRecordId,'source-feedback-123');assert.equal(records[0].submittedTaskNumber,'Viking-unknown');assert.equal(records[0].submittedTaskTitle,'原始反馈任务');assert.equal(records[0].submittedAt,new Date(1795680600000).toISOString());assert.equal(records[0].unknownAffected,true);assert.equal(records[0].works.length,0);
+});
+
+test('anomaly display uses approved feedback text without changing raw evidence',()=>{
+ const cases=[
+ [
+  "任务编号未唯一关联受控范围内的稳定任务",
+  "无法找到对应的工单，请核对表单工单编号和是否在范围内"
+ ],
+ [
+  "原始反馈来源当前缺失，需核对读取权限或记录状态",
+  "本次未读取到这条反馈，请核对原记录和读取权限"
+ ],
+ [
+  "原始来源记录当前缺失，待复核",
+  "本次未读取到这条反馈，请核对原记录和读取权限"
+ ],
+ [
+  "平台创建时间缺失或原记录创建时间发生变化",
+  "反馈提交时间缺失或发生变化，请核对原记录"
+ ],
+ [
+  "平台创建人发生变化",
+  "反馈创建人发生变化，请核对原记录"
+ ],
+ [
+  "平台创建时间晚于本次读取",
+  "反馈提交时间晚于系统当前时间，请核对时间记录"
+ ],
+ [
+  "版本未活跃或负责人未确认",
+  "所属版本未纳管，或版本负责人尚未确认"
+ ],
+ [
+  "当前来源读取未成功，反馈资格待重新核对",
+  "最新 TB 数据获取失败，暂时无法确认这条反馈是否有效"
+ ],
+ [
+  "提交不在当前已确认跟踪区间",
+  "反馈提交时间不在当前版本跟踪时间范围内"
+ ],
+ [
+  "不属于已确认职能的核心专业子单",
+  "反馈的工单类型、职能不符合采集条件"
+ ],
+ [
+  "任务或父需求来源结构待核对",
+  "无法确认工单所属的需求，请核对工单和需求的来源数据"
+ ],
+ [
+  "任务状态未确认、映射待恢复验证或已终态",
+  "工单状态未确认、状态映射未验证，或工单已结束"
+ ],
+ [
+  "任务完成或归档状态不允许反馈",
+  "工单已完成、已归档，或完成状态无法确认"
+ ],
+ [
+  "稳定任务身份、项目或可见编号证据不完整",
+  "工单的来源 ID、项目或编号信息不完整或不一致"
+ ],
+ [
+  "当前执行者的跨平台身份映射未确认或已停用",
+  "工单执行者的 TB 与钉钉身份关联未确认或已停用"
+ ],
+ [
+  "任务编号不匹配本次受控测试任务",
+  "表单工单编号与对应 TB 工单不一致"
+ ],
+ [
+  "任务标题与当前 Teambition 标题不匹配",
+  "表单任务名称与当前 TB 工单名称不一致"
+ ],
+ [
+  "平台创建人或提交人不是已确认执行者",
+  "反馈创建人或表单提交人与工单执行者不一致"
+ ],
+ [
+  "任务已终态、归档或状态未知",
+  "工单已结束、已归档，或当前状态无法确认"
+ ],
+ [
+  "平台提交时间无效",
+  "反馈提交时间无效"
+ ],
+ [
+  "进度必须能换算为 0–100 的整数百分比",
+  "反馈进度格式不正确，请填写 0%～100% 的整数百分比"
+ ],
+ [
+  "当前情况缺失或不支持",
+  "“当前情况”未填写，或选项不受支持"
+ ],
+ [
+  "风险原因、预估延期时间和所需协助未完整填写，需人工复核",
+  "风险说明未填完整，请补充风险原因、预估延期时间和所需协助"
+ ],
+ [
+  "风险原因、预估延期时间和所需协助需人工复核",
+  "风险说明已提交，等待管理员复核"
+ ],
+ [
+  "平台创建时间完全相同且内容冲突，保留上次仍有效的确定值，待复核",
+  "同一时间存在内容不同的反馈，无法确定采用哪条；请重新提交正确反馈"
+ ],
+ [
+  "同刻反馈存在冲突，保留上次可确认的值",
+  "同一时间存在内容不同的反馈，无法确定采用哪条；请重新提交正确反馈"
+ ],
+ [
+  "最近一次记录的投递结果为失败",
+  "进度反馈通知发送失败，请查看发送记录"
+ ],
+ [
+  "发送结果未确认，不能判断执行者是否收到，也不能自动重发",
+  "进度反馈通知发送结果未知，请先核对回执，避免重复发送"
+ ],
+ [
+  "最新反馈尚未通过校验",
+  "这条反馈等待系统重新获取并校验"
+ ]
+];
+ for(const [impact,expected] of cases) {
+  const issue={section:'feedback',kind:'反馈待校验',impact};
+  assert.equal(anomalyImpact(issue),expected);assert.equal(issue.impact,impact);
+ }
+ assert.equal(anomalyImpact({section:'feedback',impact:'平台提交时间无效；当前情况缺失或不支持'}),'反馈提交时间无效；“当前情况”未填写，或选项不受支持');
+ assert.equal(anomalyImpact({section:'feedback',impact:'未收录的新原因'}),'未收录的新原因');
+ assert.equal(anomalyImpact({section:'task',impact:'平台提交时间无效'}),'平台提交时间无效');
+ assert.equal(anomalyImpact({section:'notification',impact:'最近一次记录的投递结果为失败'}),'进度反馈通知发送失败，请查看发送记录');
 });
 
 test('anomalies PostgreSQL: lifecycle, real evidence, scoped audit, safe payloads and permissions',{skip:!process.env.VIKINGPM_TEST_CONFIG},async()=>{
  const db=readJson(process.env.VIKINGPM_TEST_CONFIG);assert.equal(db.database,'vikingpm_p01p02_test');assert.equal(db.host,'127.0.0.1');assert.equal(db.user,'vikingpm_migrator');
  const schema='anomalies_'+randomBytes(8).toString('hex'),setup=poolFor(db);await setup.query('CREATE SCHEMA '+schema);const pool=poolFor({...db,options:'-c search_path='+schema});let server;
  try {
-  assert.equal(await migrate(pool),13);assert.equal(await migrate(pool),0);
+  assert.equal(await migrate(pool),14);assert.equal(await migrate(pool),0);
   await bootstrap(pool,{confirmed:true,corpId:'fake',reason:'隔离验证',people:[{displayName:'管理员',unionId:'owner',role:'owner'},{displayName:'查看者',unionId:'viewer',role:'viewer'}]},'fake');
   const identities=(await pool.query('SELECT p.id,i.union_id,g.role FROM people p JOIN identity_mappings i ON i.person_id=p.id JOIN access_grants g ON g.person_id=p.id')).rows;
   const owner=identities.find(p=>p.union_id==='owner'),viewer=identities.find(p=>p.union_id==='viewer');
@@ -79,13 +208,13 @@ test('anomalies PostgreSQL: lifecycle, real evidence, scoped audit, safe payload
   const sourceId=randomUUID(),recordId=randomUUID(),revisionId=randomUUID(),validationId=randomUUID();
   await pool.query('INSERT INTO feedback_sources(id,source_project_id,base_id,sheet_id,confirmed_by) VALUES($1,$2,$3,$4,$5)',[sourceId,projectId,'fake-base','fake-sheet',owner.id]);
   await pool.query('INSERT INTO feedback_records(id,source_id,source_record_id,work_item_id) VALUES($1,$2,$3,$4)',[recordId,sourceId,'record',workId]);
-  await pool.query('INSERT INTO feedback_revisions(id,record_id,revision_hash,raw_source) VALUES($1,$2,$3,$4)',[revisionId,recordId,'revision',{private:'SECRET',fields:{'当前情况':{name:'存在风险'}}}]);
+  await pool.query('INSERT INTO feedback_revisions(id,record_id,revision_hash,raw_source) VALUES($1,$2,$3,$4)',[revisionId,recordId,'revision',{private:'SECRET',fields:{'反馈记录':'20261202001','当前情况':{name:'存在风险'}}}]);
   await pool.query('INSERT INTO feedback_validations(id,revision_id,context_hash,verdict,reasons,progress_percent) VALUES($1,$2,$3,$4,$5,$6)',[validationId,revisionId,'context','reject','["编号不匹配"]',70]);
   await pool.query('UPDATE feedback_records SET latest_revision_id=$2,current_validation_id=$3 WHERE id=$1',[recordId,revisionId,validationId]);
   const jobId=randomUUID(),plannedId=randomUUID();
   for(const id of [jobId,plannedId])await pool.query("INSERT INTO notification_jobs(id,work_item_id,kind,recipient_person_id,recipient_union_id,form_url,status,source_key) VALUES($1,$2,'initial',$3,'SECRET_UNION','https://example.invalid/?token=SECRET','planned',$4)",[id,workId,viewer.id,id]);
   await pool.query("INSERT INTO notification_attempts(id,job_id,result,detail) VALUES($1,$2,'failed','Bearer SECRET_PROVIDER')",[randomUUID(),jobId]);
-  data=await read();assert.equal(data.items.filter(i=>i.section==='feedback').length,1);assert.equal(data.items.filter(i=>i.section==='notification').length,1);assert.equal(data.metrics.affected,1,'same task with two issues counts once');assert.doesNotMatch(JSON.stringify(data),/SECRET|recipient_union_id|form_url|raw_source/);
+  data=await read();assert.equal(data.items.filter(i=>i.section==='feedback').length,1);assert.equal(data.items.filter(i=>i.section==='notification').length,1);assert.equal(data.items.find(i=>i.section==='feedback').feedbackRecord,'20261202001');assert.equal(data.items.find(i=>i.section==='notification').impact,'进度反馈通知发送失败，请查看发送记录');assert.equal(data.metrics.affected,1,'same task with two issues counts once');assert.doesNotMatch(JSON.stringify(data),/SECRET|recipient_union_id|form_url|raw_source/);
   const newerRecord=randomUUID(),newerRevision=randomUUID(),newerValidation=randomUUID(),newerHistory=randomUUID(),newerAt=new Date('2026-12-01T02:00:00Z');
   await pool.query('UPDATE feedback_records SET created_time=$2 WHERE id=$1',[recordId,newerAt.getTime()-1000]);
   await pool.query('INSERT INTO feedback_records(id,source_id,source_record_id,work_item_id,created_time) VALUES($1,$2,$3,$4,$5)',[newerRecord,sourceId,'newer-valid',workId,newerAt.getTime()]);

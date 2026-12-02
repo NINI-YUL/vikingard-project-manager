@@ -2,7 +2,7 @@ import {readAnomalies,refreshAnomalies} from './anomalies.mjs';
 import {readPersonnel,setPersonnelPosition} from './personnel.mjs';
 import {reviewDeletion} from './manual-deletion.mjs';
 import {readActualTime,saveActualTime} from './actual-time.mjs';
-import {configureFeedback,approveFeedbackReview,refreshFeedbackBatch,feedbackOverview,createFeedbackReader} from './feedback.mjs';
+import {configureFeedback,approveFeedbackReview,refreshFeedbackBatch,refreshFeedbackVersions,feedbackOverview,createFeedbackReader} from './feedback.mjs';
 import {planNotifications,recordNotificationAttempt,notificationOverview} from './notifications.mjs';
 import {managementCatalog,managementResults,changeManagement,verifyMappings} from './management.mjs';
 import { createServer as httpServer } from 'node:http';
@@ -96,7 +96,8 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
       }
       if(req.method==='POST'&&path==='/api/feedback/read'){
         requireRole(actor,'admin');const input=await body(req);
-        if(Object.keys(input).some(k=>!['sourceId','sourceIds','versionId','reason'].includes(k)))throw new Denied(400,'反馈读取字段不合法');
+        if(Object.keys(input).some(k=>!['sourceId','sourceIds','versionId','requests','reason'].includes(k)))throw new Denied(400,'反馈读取字段不合法');
+        if(input.requests!==undefined){if(Object.keys(input).some(k=>!['requests','reason'].includes(k)))throw new Denied(400,'批量反馈读取字段不合法');return reply(200,await refreshFeedbackVersions(pool,actor,input,source,feedbackReader??createFeedbackReader(config)));}
         const sourceIds=Array.isArray(input.sourceIds)?input.sourceIds:[input.sourceId];
         return reply(200,await refreshFeedbackBatch(pool,actor,{sourceIds,versionId:input.versionId,reason:input.reason},source,feedbackReader??createFeedbackReader(config)));
       }

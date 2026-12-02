@@ -48,3 +48,10 @@ test('P03 command runner uses fixed actions, no shell, finite execution and supp
   assert.throws(()=>validateTeambitionConfig({...config,cliPath:'cmd.exe & other'}));
   assert.doesNotThrow(()=>validateTeambitionConfig({...config,versionIds:undefined}));
 });
+test('feedback facts read skips every activity query while full sync still reads activities',async()=>{
+ let activities=0;const query=fake({'task-activity':async args=>{activities++;return fake()('task-activity',args);}});
+ const source=createTeambitionSource(config,query);
+ const facts=await source.read({projectId:project,sourceVersionId:version,includeActivities:false});
+ assert.equal(activities,0);assert.equal(facts.activities,undefined);assert.equal(facts.items.length,1);assert.ok(facts.binding.statusDefinitions.length);
+ await source.read({projectId:project,sourceVersionId:version});assert.equal(activities,1);
+});

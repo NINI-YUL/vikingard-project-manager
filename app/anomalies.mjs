@@ -48,7 +48,7 @@ export function anomalyCandidates(contexts,mappings,feedback,notifications) {
   const context=contexts.find(c=>c.version.id===row.version_id),item=context?.management?.items.find(w=>w.id===row.work_item_id);
   if(row.work_item_id&&(!item||terminal(item.semantic)||(item.kind!=='professional'&&row.previously_accepted)))continue;
   const works=item?[ref(context.version,item)]:[];
-  add('feedback:'+row.record_id,{section:'feedback',projectId:row.source_project_id,versionIds:row.version_id?[row.version_id]:[],versionName:context?.version.display_name||'版本待确认',kind:!row.source_present?'反馈来源待核对':!row.work_item_id?'工单归属待确认':!row.verdict?'反馈待校验':row.verdict==='review'?'反馈待人工复核':'反馈校验失败',object:item?.title||'反馈记录归属待确认',impact:!row.source_present?'原始反馈来源当前缺失，需核对读取权限或记录状态':(row.reasons||[]).join('；')||'最新反馈尚未通过校验',owner:'系统管理员',unknownAffected:!row.work_item_id,guide:!row.work_item_id?'核对表单中的TB工单id，确认唯一关联后重新读取反馈。':row.verdict==='review'?'沿用已有反馈复核流程；普通有效反馈无需逐条审批。':'按校验原因核对来源数据和身份，再重新校验。保留原始反馈，不覆盖已有有效值。',validationId:row.validation_id,verdict:row.verdict,sourceRecordId:row.source_record_id,progressPercent:row.progress_percent,observedAt:row.checked_at},works);
+  add('feedback:'+row.record_id,{section:'feedback',projectId:row.source_project_id,versionIds:row.version_id?[row.version_id]:[],versionName:context?.version.display_name||'版本待确认',kind:!row.source_present?'反馈来源待核对':!row.work_item_id?'工单归属待确认':!row.verdict?'反馈待校验':row.verdict==='review'?'反馈待人工复核':'反馈校验失败',object:item?.title||'反馈记录归属待确认',impact:!row.source_present?'原始反馈来源当前缺失，需核对读取权限或记录状态':(row.reasons||[]).join('；')||'最新反馈尚未通过校验',owner:'系统管理员',unknownAffected:!row.work_item_id,guide:!row.work_item_id?'核对表单中的TB工单id，确认唯一关联后重新读取反馈。':row.verdict==='review'?'沿用已有反馈复核流程；普通有效反馈无需逐条审批。':'按校验原因核对来源数据和身份，再重新校验。保留原始反馈，不覆盖已有有效值。',validationId:row.validation_id,verdict:row.verdict,sourceRecordId:row.source_record_id,feedbackRecord:row.feedback_record||null,submittedTaskNumber:row.submitted_task_number||null,submittedTaskTitle:row.submitted_task_title||null,submittedAt:row.created_time!=null&&Number.isFinite(Number(row.created_time))?new Date(Number(row.created_time)).toISOString():null,progressPercent:row.progress_percent,observedAt:row.checked_at},works);
  }
  for(const row of notifications) {
   if(!row.attempt_id||row.status==='cancelled'||row.status==='sent'||!['failed','unknown'].includes(row.result))continue;
@@ -76,7 +76,7 @@ async function readEvidence(client,corpId) {
  const conflicts=(await client.query("SELECT c.work_item_id,c.reasons,c.checked_at,w.managed_version_id FROM current_feedback c JOIN work_items w ON w.id=c.work_item_id WHERE w.managed_version_id=ANY($1::uuid[]) AND c.state='review'",[ids])).rows;
  for(const context of contexts){context.conflicts=conflicts.filter(row=>row.managed_version_id===context.version.id);context.rawItems=rawItems.filter(w=>w.managed_version_id===context.version.id);context.statuses=statuses;}
  const mappings=(await client.query('SELECT e.*,p.active,i.enabled AS identity_enabled,i.confirmed,i.corp_id FROM executor_identity_mappings e JOIN people p ON p.id=e.person_id JOIN identity_mappings i ON i.person_id=p.id WHERE e.source_project_id=ANY($1::uuid[])',[projects])).rows;
- const feedback=(await client.query("SELECT r.id AS record_id,r.source_record_id,r.source_present,r.work_item_id,s.source_project_id,w.managed_version_id AS version_id,f.id AS validation_id,f.verdict,f.reasons,f.progress_percent,f.checked_at,EXISTS(SELECT 1 FROM valid_feedback_history prior WHERE prior.revision_id=r.latest_revision_id) AS previously_accepted,EXISTS(SELECT 1 FROM current_feedback current JOIN valid_feedback_history h ON h.id=current.history_id WHERE current.work_item_id=r.work_item_id AND current.state='valid' AND h.submitted_at>to_timestamp(r.created_time::double precision/1000)) AS superseded,EXISTS(SELECT 1 FROM feedback_reviews review WHERE review.validation_id=f.id) AS approved FROM feedback_records r JOIN feedback_sources s ON s.id=r.source_id LEFT JOIN feedback_validations f ON f.id=r.current_validation_id AND f.revision_id=r.latest_revision_id LEFT JOIN work_items w ON w.id=r.work_item_id WHERE s.source_project_id=ANY($1::uuid[]) AND s.enabled AND (r.work_item_id IS NULL OR w.managed_version_id=ANY($2::uuid[])) ORDER BY r.id",[projects,ids])).rows;
+ const feedback=(await client.query("SELECT r.id AS record_id,r.source_record_id,r.created_time,CASE WHEN jsonb_typeof(v.raw_source->'fields'->'反馈记录')='string' THEN v.raw_source->'fields'->>'反馈记录' END AS feedback_record,v.raw_source->'fields'->>'TB工单id' AS submitted_task_number,v.raw_source->'fields'->>'任务' AS submitted_task_title,r.source_present,r.work_item_id,s.source_project_id,w.managed_version_id AS version_id,f.id AS validation_id,f.verdict,f.reasons,f.progress_percent,f.checked_at,EXISTS(SELECT 1 FROM valid_feedback_history prior WHERE prior.revision_id=r.latest_revision_id) AS previously_accepted,EXISTS(SELECT 1 FROM current_feedback current JOIN valid_feedback_history h ON h.id=current.history_id WHERE current.work_item_id=r.work_item_id AND current.state='valid' AND h.submitted_at>to_timestamp(r.created_time::double precision/1000)) AS superseded,EXISTS(SELECT 1 FROM feedback_reviews review WHERE review.validation_id=f.id) AS approved FROM feedback_records r JOIN feedback_sources s ON s.id=r.source_id LEFT JOIN feedback_revisions v ON v.id=r.latest_revision_id LEFT JOIN feedback_validations f ON f.id=r.current_validation_id AND f.revision_id=r.latest_revision_id LEFT JOIN work_items w ON w.id=r.work_item_id WHERE s.source_project_id=ANY($1::uuid[]) AND s.enabled AND (r.work_item_id IS NULL OR w.managed_version_id=ANY($2::uuid[])) ORDER BY r.id",[projects,ids])).rows;
  const notifications=(await client.query("SELECT n.id,n.work_item_id,n.status,w.managed_version_id AS version_id,v.source_project_id,a.id AS attempt_id,a.result,a.attempted_at FROM notification_jobs n JOIN work_items w ON w.id=n.work_item_id JOIN managed_versions v ON v.id=w.managed_version_id LEFT JOIN LATERAL(SELECT id,result,attempted_at FROM notification_attempts WHERE job_id=n.id ORDER BY attempted_at DESC,id DESC LIMIT 1) a ON true WHERE w.managed_version_id=ANY($1::uuid[]) AND n.status NOT IN ('sent','cancelled') ORDER BY n.id",[ids])).rows;
  return {contexts,candidates:anomalyCandidates(contexts,mappings,feedback,notifications)};
 }
@@ -146,6 +146,128 @@ export async function refreshAnomalies(pool,corpId) {
  return snapshot(pool,client=>scan(client,corpId));
 }
 
+const feedbackImpactText = new Map([
+ [
+  "任务编号未唯一关联受控范围内的稳定任务",
+  "无法找到对应的工单，请核对表单工单编号和是否在范围内"
+ ],
+ [
+  "原始反馈来源当前缺失，需核对读取权限或记录状态",
+  "本次未读取到这条反馈，请核对原记录和读取权限"
+ ],
+ [
+  "原始来源记录当前缺失，待复核",
+  "本次未读取到这条反馈，请核对原记录和读取权限"
+ ],
+ [
+  "平台创建时间缺失或原记录创建时间发生变化",
+  "反馈提交时间缺失或发生变化，请核对原记录"
+ ],
+ [
+  "平台创建人发生变化",
+  "反馈创建人发生变化，请核对原记录"
+ ],
+ [
+  "平台创建时间晚于本次读取",
+  "反馈提交时间晚于系统当前时间，请核对时间记录"
+ ],
+ [
+  "版本未活跃或负责人未确认",
+  "所属版本未纳管，或版本负责人尚未确认"
+ ],
+ [
+  "当前来源读取未成功，反馈资格待重新核对",
+  "最新 TB 数据获取失败，暂时无法确认这条反馈是否有效"
+ ],
+ [
+  "提交不在当前已确认跟踪区间",
+  "反馈提交时间不在当前版本跟踪时间范围内"
+ ],
+ [
+  "不属于已确认职能的核心专业子单",
+  "反馈的工单类型、职能不符合采集条件"
+ ],
+ [
+  "任务或父需求来源结构待核对",
+  "无法确认工单所属的需求，请核对工单和需求的来源数据"
+ ],
+ [
+  "任务状态未确认、映射待恢复验证或已终态",
+  "工单状态未确认、状态映射未验证，或工单已结束"
+ ],
+ [
+  "任务完成或归档状态不允许反馈",
+  "工单已完成、已归档，或完成状态无法确认"
+ ],
+ [
+  "稳定任务身份、项目或可见编号证据不完整",
+  "工单的来源 ID、项目或编号信息不完整或不一致"
+ ],
+ [
+  "当前执行者的跨平台身份映射未确认或已停用",
+  "工单执行者的 TB 与钉钉身份关联未确认或已停用"
+ ],
+ [
+  "任务编号不匹配本次受控测试任务",
+  "表单工单编号与对应 TB 工单不一致"
+ ],
+ [
+  "任务标题与当前 Teambition 标题不匹配",
+  "表单任务名称与当前 TB 工单名称不一致"
+ ],
+ [
+  "平台创建人或提交人不是已确认执行者",
+  "反馈创建人或表单提交人与工单执行者不一致"
+ ],
+ [
+  "任务已终态、归档或状态未知",
+  "工单已结束、已归档，或当前状态无法确认"
+ ],
+ [
+  "平台提交时间无效",
+  "反馈提交时间无效"
+ ],
+ [
+  "进度必须能换算为 0–100 的整数百分比",
+  "反馈进度格式不正确，请填写 0%～100% 的整数百分比"
+ ],
+ [
+  "当前情况缺失或不支持",
+  "“当前情况”未填写，或选项不受支持"
+ ],
+ [
+  "风险原因、预估延期时间和所需协助未完整填写，需人工复核",
+  "风险说明未填完整，请补充风险原因、预估延期时间和所需协助"
+ ],
+ [
+  "风险原因、预估延期时间和所需协助需人工复核",
+  "风险说明已提交，等待管理员复核"
+ ],
+ [
+  "平台创建时间完全相同且内容冲突，保留上次仍有效的确定值，待复核",
+  "同一时间存在内容不同的反馈，无法确定采用哪条；请重新提交正确反馈"
+ ],
+ [
+  "同刻反馈存在冲突，保留上次可确认的值",
+  "同一时间存在内容不同的反馈，无法确定采用哪条；请重新提交正确反馈"
+ ],
+ [
+  "最近一次记录的投递结果为失败",
+  "进度反馈通知发送失败，请查看发送记录"
+ ],
+ [
+  "发送结果未确认，不能判断执行者是否收到，也不能自动重发",
+  "进度反馈通知发送结果未知，请先核对回执，避免重复发送"
+ ]
+]);
+
+// Translate presentation only; retain original validation evidence and lifecycle snapshots.
+export function anomalyImpact(issue) {
+ if(!['feedback','notification'].includes(issue.section))return issue.impact;
+ if(issue.kind==='反馈待校验'&&issue.impact==='最新反馈尚未通过校验')return '这条反馈等待系统重新获取并校验';
+ return issue.impact.split('；').map(reason=>feedbackImpactText.get(reason)||reason).join('；');
+}
+
 function redact(value,depth=0) {
  if(depth>6)return '[内容过长]';
  if(Array.isArray(value))return value.slice(0,50).map(v=>redact(v,depth+1));
@@ -172,10 +294,10 @@ export async function readAnomalies(pool,actor,{corpId,versionId=null,kind='',of
    const records=(await client.query(
     "WITH entries AS (SELECT 'exception-'||e.id AS id,e.id AS sort_id,e.issue_id,e.snapshot->>'kind' AS kind,e.snapshot->>'object' AS object,e.action,e.result,COALESCE(p.display_name,'系统') AS actor,e.occurred_at,ARRAY(SELECT jsonb_array_elements_text(e.snapshot->'versionIds')::uuid) AS version_ids,e.snapshot,a.before_value,a.after_value,COALESCE(a.reason,'')::text AS reason FROM anomaly_events e JOIN anomaly_issues i ON i.id=e.issue_id LEFT JOIN people p ON p.id=e.actor_id LEFT JOIN audit_events a ON e.event_key='audit:'||a.id WHERE i.corp_id=$1 UNION ALL SELECT 'audit-'||a.id,a.id,NULL,'配置与系统记录',a.action,a.action,'已记录',COALESCE(p.display_name,'系统'),a.occurred_at,ARRAY(SELECT v.id FROM managed_versions v JOIN source_projects sp ON sp.id=v.source_project_id WHERE sp.corp_id=$1 AND (a.after_value->>'versionId'=v.id::text OR a.before_value->>'versionId'=v.id::text OR a.after_value->>'projectId'=v.source_project_id::text)),NULL,a.before_value,a.after_value,a.reason FROM audit_events a LEFT JOIN people p ON p.id=a.actor_id WHERE (EXISTS(SELECT 1 FROM identity_mappings m WHERE m.corp_id=$1 AND m.person_id=COALESCE(a.actor_id,a.subject_id)) OR EXISTS(SELECT 1 FROM managed_versions v JOIN source_projects sp ON sp.id=v.source_project_id WHERE sp.corp_id=$1 AND a.after_value->>'versionId'=v.id::text)) AND NOT EXISTS(SELECT 1 FROM anomaly_events e JOIN anomaly_issues i ON i.id=e.issue_id WHERE i.corp_id=$1 AND e.event_key='audit:'||a.id)) SELECT * FROM entries WHERE ($2::uuid IS NULL OR $2=ANY(version_ids)) AND ($3='' OR kind=$3) AND ($4='' OR occurred_at >= ($4||'T00:00:00+08:00')::timestamptz) AND ($5='' OR occurred_at < (($5||'T00:00:00+08:00')::timestamptz+interval '1 day')) ORDER BY occurred_at DESC,sort_id DESC,id DESC LIMIT 51 OFFSET $6",
     [corpId,versionId,kind,from,to,offset])).rows;
-   return {types:[...new Set(stored.map(i=>i.snapshot.kind)),'配置与系统记录'].sort(),items:records.slice(0,50).map(e=>({id:e.id,issueNumber:e.issue_id?number(e.issue_id):null,kind:e.kind,object:e.issue_id?[e.kind,e.object,e.snapshot?.impact].filter(Boolean).join(' · '):'配置与系统记录',action:actionNames[e.action]||e.action,result:e.result,actor:e.actor,occurredAt:e.occurred_at,changes:e.before_value||e.after_value?redact({before:e.before_value,after:e.after_value}):null,reason:redact(e.reason)})),nextOffset:records.length>50?offset+50:null};
+   return {types:[...new Set(stored.map(i=>i.snapshot.kind)),'配置与系统记录'].sort(),items:records.slice(0,50).map(e=>({id:e.id,issueNumber:e.issue_id?number(e.issue_id):null,kind:e.kind,object:e.issue_id?[e.kind,e.object,e.snapshot?anomalyImpact(e.snapshot):null].filter(Boolean).join(' · '):'配置与系统记录',action:actionNames[e.action]||e.action,result:e.result,actor:e.actor,occurredAt:e.occurred_at,changes:e.before_value||e.after_value?redact({before:e.before_value,after:e.after_value}):null,reason:redact(e.reason)})),nextOffset:records.length>50?offset+50:null};
   }
   const current=stored.filter(i=>i.status==='open'&&(!versionId||i.version_ids.includes(versionId)));
-  const items=current.filter(i=>!kind||i.snapshot.kind===kind).map(i=>({...i.snapshot,id:i.id,number:number(i.id),firstSeenAt:i.first_seen_at,lastSeenAt:i.last_seen_at}));
+  const items=current.filter(i=>!kind||i.snapshot.kind===kind).map(i=>({...i.snapshot,impact:anomalyImpact(i.snapshot),id:i.id,number:number(i.id),firstSeenAt:i.first_seen_at,lastSeenAt:i.last_seen_at}));
   const works=new Set(current.flatMap(i=>i.snapshot.works.map(taskKey))),errors=contexts.filter(c=>c.error&&(!versionId||c.version.id===versionId)).map(c=>({versionId:c.version.id,message:c.error}));
   const perVersion=contexts.map(({version,error})=>{const group=current.filter(i=>i.version_ids.includes(version.id));return {versionId:version.id,pending:error?null:group.length,affected:error||group.some(i=>i.snapshot.unknownAffected)?null:new Set(group.flatMap(i=>i.snapshot.works.map(taskKey))).size,types:[...new Set(group.map(i=>i.snapshot.kind))].map(kind=>[kind,group.filter(i=>i.snapshot.kind===kind).length])};});
   return {items,perVersion,types:[...new Set(current.map(i=>i.snapshot.kind))].sort(),metrics:{pending:errors.length?null:current.length,affected:errors.length||current.some(i=>i.snapshot.unknownAffected)?null:works.size,knownAffected:works.size,pendingMappings:errors.length?null:current.filter(i=>i.snapshot.kind==='人员映射待确认').length},errors,checkedAt:new Date(),unassigned:stored.filter(i=>i.status==='open'&&!i.version_ids.length).length};

@@ -457,7 +457,7 @@ async function syncLatestTb() {
         try {
           const result = await api('/api/versions/' + version.id + '/sync', { method: 'POST', body: { reason: '顶部按钮手动获取最新 TB 工单状态' } });
           return { version, result };
-        } catch (error) { return { version, error }; }
+        } catch (error) { return { version, error, skipped: error.status === 409 && error.message === '409：该版本正在同步，请稍后刷新' }; }
       }));
       results.push(...settled);
       if (settled.some(item => [401, 403, 503].includes(item.error?.status))) break;
@@ -467,14 +467,23 @@ async function syncLatestTb() {
     state.tasks.clear();
     await route();
     const succeeded = results.filter(item => item.result?.status === 'succeeded');
-    const failed = results.filter(item => !item.result || item.result.status !== 'succeeded');
-    if (!failed.length) {
+    const skipped = results.filter(item => item.skipped);
+    const failed = results.filter(item => !item.skipped && item.result?.status !== 'succeeded');
+    const unattempted = targets.length - results.length;
+    if (!failed.length && !skipped.length && !unattempted) {
       const detail = targets.length === 1
         ? '同步 ' + succeeded[0].result.importedCount + ' 张工单，' + succeeded[0].result.issueCount + ' 张存在结构问题。'
         : succeeded.length + '/' + targets.length + ' 个版本同步成功。';
       showMessage('已获取最新 TB。' + detail, 'success');
     } else {
-      showMessage('获取完成：' + succeeded.length + ' 个版本成功，' + failed.length + ' 个版本失败；失败版本保留上次成功数据。', 'error');
+      const errorNames = { SOURCE_READ_FAILED: 'TB 来源读取未完成，请稍后重试', SOURCE_STRUCTURE_INVALID: '来源数据校验未通过，请检查异常与审计' };
+      const parts = ['获取完成：' + succeeded.length + ' 个版本同步成功', skipped.length + ' 个版本正在同步，本次跳过', failed.length + ' 个版本同步失败'];
+      if (unattempted) parts.push(unattempted + ' 个版本尚未尝试');
+      const details = [
+        ...skipped.map(item => item.version.displayName + '：正在同步，本次跳过，请稍后刷新查看结果'),
+        ...failed.map(item => item.version.displayName + '：' + (item.error?.message || errorNames[item.result?.errorCode] || '同步未完成，请稍后重试'))
+      ];
+      showMessage(parts.join('；') + '。' + details.join('；') + (failed.length ? '。未成功更新的版本保留上次成功数据。' : ''), failed.length || unattempted ? 'error' : 'info');
     }
   } catch (error) {
     if (error.status !== 401) showMessage('获取最新 TB 失败：' + error.message, 'error');
@@ -495,22 +504,28 @@ async function syncLatestFeedback() {
   try {
     const targets = syncTargetVersions(await loadVersions(), $('version-select').value);
     if (!targets.length) throw new ApiError(404, '没有可读取反馈的活跃版本。');
-    const results = [];
+    const results = [], requests = [];
     for (const version of targets) {
-      let readCount = 0;
       try {
         const overview = await api('/api/feedback/versions/' + version.id);
         const sources = (overview.sources ?? []).filter(source => source.enabled);
         if (!sources.length) throw new ApiError(409, '未配置可用反馈来源，请在功能验收核对反馈来源。');
-        const result = await api('/api/feedback/read', {
-          method: 'POST',
-          body: { sourceIds: sources.map(source => source.id), versionId: version.id, reason: '顶部按钮手动获取最新反馈并核对当前 TB 事实' }
-        });
-        readCount += result.readCount;
-        results.push({ version, readCount });
+        requests.push({ versionId: version.id, sourceIds: sources.map(source => source.id) });
       } catch (error) {
-        results.push({ version, readCount, error });
-        if ([401, 403].includes(error.status)) break;
+        results.push({ version, readCount: 0, error });
+        if ([401, 403].includes(error.status)) throw error;
+      }
+    }
+    if (requests.length) {
+      try {
+        const data = await api('/api/feedback/read', { method: 'POST', body: { requests, reason: '顶部按钮手动获取最新反馈并核对当前 TB 事实' } });
+        for (const request of requests) {
+          const result = data.results?.find(item => item.versionId === request.versionId);
+          results.push({ version: targets.find(v => v.id === request.versionId), readCount: result?.readCount ?? 0, error: result && !result.error ? null : new ApiError(result?.status ?? 503, result?.error || '未收到该版本的反馈读取结果') });
+        }
+      } catch (error) {
+        if ([401, 403].includes(error.status)) throw error;
+        for (const request of requests) results.push({ version: targets.find(v => v.id === request.versionId), readCount: 0, error });
       }
     }
     state.versions = null;
@@ -2195,6 +2210,9 @@ async function renderAnomalies(current, view) {
     const head = node('div', 'actual-time-head'); head.append(node('div', null, issue.number + ' · ' + issue.kind), button('关闭', () => dialog.close(), 'button small'));
     const body = node('div', 'actual-time-body');
     body.append(node('h2', 'section-title', issue.object), node('p', 'note', '发现时间：' + formatDate(issue.firstSeenAt)), node('p', null, '当前影响：' + issue.impact), node('p', null, '负责处理方：' + issue.owner), node('p', 'notice', issue.guide));
+    if (issue.sourceRecordId) {
+      for (const [label, value] of [['反馈记录', issue.feedbackRecord], ['来源反馈记录 ID', issue.sourceRecordId], ['表单工单编号（原始填写）', issue.submittedTaskNumber], ['表单任务名称（原始填写）', issue.submittedTaskTitle], ['反馈提交时间', issue.submittedAt ? formatDate(issue.submittedAt) : null]]) body.append(node('p', 'note', label + '：' + (value || '未提供')));
+    }
     if (issue.observedAt) body.append(node('p', 'note', '证据记录时间：' + formatDate(issue.observedAt)));
     if (issue.sourceCode) body.append(node('p', 'note', '来源错误代码：' + issue.sourceCode));
     const works = node('div', 'anomaly-works'); for (const work of issue.works) { const entry = node('div'); entry.append(workButton(work, trigger), node('span', 'cell-note', work.title + ' · ' + work.versionName)); works.append(entry); }
@@ -2230,7 +2248,13 @@ async function renderAnomalies(current, view) {
       if (issue.works.length > 3) object.append(node('span', 'cell-note', '共 ' + issue.works.length + ' 张，详情查看全部'));
       object.append(node('div', 'cell-note', issue.versionName || '版本待确认'));
       impact.append(node('div', null, issue.impact));
-      if (section !== 'task') impact.append(node('div', 'cell-note', '记录时间：' + formatDate(issue.observedAt || issue.firstSeenAt)));
+      if (issue.sourceRecordId) {
+        object.append(node('div', 'cell-note', '反馈记录：' + (issue.feedbackRecord || '未提供')));
+        object.append(node('div', 'cell-note', '表单工单编号（原始填写）：' + (issue.submittedTaskNumber || '未提供')));
+        object.append(node('div', 'cell-note', '表单任务名称（原始填写）：' + (issue.submittedTaskTitle || '未提供')));
+        impact.append(node('div', 'cell-note', '反馈提交时间：' + (issue.submittedAt ? formatDate(issue.submittedAt) : '未提供')));
+      }
+      if (section !== 'task') impact.append(node('div', 'cell-note', '校验 / 记录时间：' + formatDate(issue.observedAt || issue.firstSeenAt)));
       actions.append(button('查看详情', event => detail(issue, event.currentTarget), 'row-link link-button'));
       if (issue.works.length === 1) {
         const work = issue.works[0]; actions.append(button('查看工单', event => void openTask(work, event.currentTarget), 'row-link link-button anomaly-view-task'));

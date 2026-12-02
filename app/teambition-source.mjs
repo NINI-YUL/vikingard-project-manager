@@ -94,7 +94,7 @@ export function createTeambitionSource(config, query = createCliQuery(config.cli
     listVersions,
     getVersion,
     getSelectableVersion:(projectId,versionId)=>getVersion(projectId,versionId,{activeOnly:true}),
-    async read({projectId,sourceVersionId,knownTaskIds=[]}) {
+    async read({projectId,sourceVersionId,knownTaskIds=[],includeActivities=true}) {
       const project=await getVersion(projectId,sourceVersionId);
       const args = ['--project-id',projectId];
       const types = rows(await query('sfc-query',args));
@@ -143,7 +143,7 @@ export function createTeambitionSource(config, query = createCliQuery(config.cli
         reconciliations.push({sourceTaskId:taskId,presence,...(scopeTarget?{scopeTarget}:{})});
       }
       // shortcut: six concurrent activity reads; lower this if Teambition rate limits the source.
-      const activityGroups = await mapLimited(snapshot.items, 6, async item => {
+      const activityGroups = includeActivities ? await mapLimited(snapshot.items, 6, async item => {
         if(!id(item.sourceTaskId))throw new Error('来源任务标识不合法');
         const group=[]; let pageToken; const cursors=new Set(), eventIds=new Set();
         for(let page=0;page<100;page++) {
@@ -156,8 +156,8 @@ export function createTeambitionSource(config, query = createCliQuery(config.cli
           cursors.add(pageToken);
         }
         return group;
-      });
-      const activities=activityGroups.flat();
+      }) : [];
+      const activities=includeActivities?activityGroups.flat():undefined;
       return {...snapshot,reconciliations,activities,binding:{uniqueIdPrefix:project.uniqueIdPrefix,organizationId:config.organizationId,categoryFieldId:config.categoryFieldId,functionFieldId:config.functionFieldId,functionOptions,typeNames,statusNames,statusDefinitions:statuses.map(status=>({id:status.id??status._id,name:status.name,workflowId:status.workflowId,workflowName:workflowNames[status.workflowId]}))}};
     }
   };

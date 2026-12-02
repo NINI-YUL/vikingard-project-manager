@@ -852,28 +852,36 @@ const calendarFixture = {
       identityWrites.push(route.request().postDataJSON()); await route.fulfill({ json: { id: 'new-fake-person', role: 'none' } });
     });
     await page.route('**/api/audit', route => route.fulfill({ json: [{ id: '1', action: 'management.calendar', reason: '隔离验证', occurred_at: '2026-11-23T02:00:00Z', before_value: null, after_value: { working: true } }] }));
-    const syncCalls = [];
+    const syncCalls = []; let syncMode = 'success';
     await page.route('**/api/versions/*/sync', async route => {
       assert.equal(route.request().method(), 'POST');
       assert.equal(route.request().headers()['x-csrf-token'], 'fake-csrf');
       assert.equal(route.request().postDataJSON().reason, '顶部按钮手动获取最新 TB 工单状态');
       syncCalls.push(new URL(route.request().url()).pathname.split('/').at(-2));
+      const id=new URL(route.request().url()).pathname.split('/').at(-2);
+      if(syncMode==='busy' || syncMode==='conflict') {
+        expectedHttpFailures.set(route.request().url(),409);
+        return route.fulfill({status:409,json:{error:syncMode==='busy'?'该版本正在同步，请稍后刷新':'版本负责人尚未确认或身份无效，自动同步暂停'}});
+      }
+      if(syncMode==='mixed'&&id===versionIds[0]) {expectedHttpFailures.set(route.request().url(),409);return route.fulfill({status:409,json:{error:'该版本正在同步，请稍后刷新'}});}
+      if(syncMode==='read-failed'||syncMode==='mixed')return route.fulfill({json:{status:'failed',errorCode:'SOURCE_READ_FAILED'}});
+      if(syncMode==='structure-failed')return route.fulfill({json:{status:'failed',errorCode:'SOURCE_STRUCTURE_INVALID'}});
       await route.fulfill({ json: { status: 'succeeded', importedCount: 6, issueCount: 0 } });
     });
-    const feedbackCalls = [];
+    const feedbackCalls = []; let feedbackBatchCalls = 0;
     let feedbackMode = 'success';
     await page.route('**/api/feedback/versions/*', route => route.fulfill({ json: { sources: feedbackMode === 'no-source' ? [] : [{ id: 'enabled-source', enabled: true }, { id: 'disabled-source', enabled: false }] } }));
     await page.route('**/api/feedback/read', async route => {
       assert.equal(route.request().method(), 'POST');
       assert.equal(route.request().headers()['x-csrf-token'], 'fake-csrf');
       const input = route.request().postDataJSON();
-      assert.deepEqual(input.sourceIds, ['enabled-source']);
+      for(const request of input.requests)assert.deepEqual(request.sourceIds, ['enabled-source']);
       assert.equal(input.reason, '顶部按钮手动获取最新反馈并核对当前 TB 事实');
-      feedbackCalls.push(input);
+      feedbackBatchCalls++; feedbackCalls.push(...input.requests);
       await wait(100);
-      const failed = feedbackMode === 'failed' || (feedbackMode === 'partial' && input.versionId === versionIds[1]);
+      const failed = feedbackMode === 'failed';
       if (failed) expectedHttpFailures.set(route.request().url(), 503);
-      await route.fulfill(failed ? { status: 503, json: { error: '测试反馈来源读取失败；未导入本轮记录' } } : { json: { readCount: 3 } });
+      await route.fulfill(failed ? { status: 503, json: { error: '测试反馈来源读取失败；未导入本轮记录' } } : { json: { results: input.requests.map(request => ({versionId:request.versionId,readCount:3,...(feedbackMode==='partial'&&request.versionId===versionIds[1]?{error:'测试反馈来源读取失败；未导入本轮记录',status:503}:{})})) } });
     });
     let ownerReads = 0;
     await page.route('**/api/management/versions/*', async route => {
@@ -919,6 +927,21 @@ const calendarFixture = {
     await page.waitForFunction(() => !document.querySelector('#tb-sync').disabled);
     assert.deepEqual(syncCalls, [...versionIds, versionIds[0]]);
     assert.match(await page.locator('#message').innerText(), /同步 6 张工单/);
+    for(const [mode,expected,isError] of [
+      ['busy',/0 个版本同步成功；1 个版本正在同步，本次跳过；0 个版本同步失败/,false],
+      ['conflict',/浏览器测试版本 1：409：版本负责人尚未确认或身份无效/,true],
+      ['read-failed',/浏览器测试版本 1：TB 来源读取未完成/,true],
+      ['structure-failed',/浏览器测试版本 1：来源数据校验未通过/,true]
+    ]) {
+      syncMode=mode;await page.getByRole('button',{name:'获取最新TB',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('#tb-sync').disabled);
+      assert.match(await page.locator('#message').innerText(),expected);assert.equal(await page.locator('#message').evaluate(e=>e.classList.contains('error')),isError);
+    }
+    await page.selectOption('#version-select','');syncMode='mixed';
+    await page.getByRole('button',{name:'获取最新TB',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('#tb-sync').disabled);
+    assert.match(await page.locator('#message').innerText(),/0 个版本同步成功；1 个版本正在同步，本次跳过；1 个版本同步失败/);
+    assert.match(await page.locator('#message').innerText(),/浏览器测试版本 2：TB 来源读取未完成/);
+    syncMode='success';await page.selectOption('#version-select',versionIds[0]);
+
     assert.equal(await page.locator('#feedback-sync').isVisible(), true);
     assert.equal(await page.locator('#tb-sync + #feedback-sync').count(), 1);
     await page.getByRole('button', { name: '获取最新反馈', exact: true }).click();
@@ -929,7 +952,7 @@ const calendarFixture = {
     await page.selectOption('#version-select', '');
     await page.getByRole('button', { name: '获取最新反馈', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('#feedback-sync').disabled);
-    assert.deepEqual(feedbackCalls.map(c=>c.versionId), [versionIds[0],...versionIds]);
+    assert.deepEqual(feedbackCalls.map(c=>c.versionId), [versionIds[0],...versionIds]);assert.equal(feedbackBatchCalls,2,'one HTTP request per click, including all versions');
     assert.match(await page.locator('#message').innerText(), /2\/2 个版本完成/);
     feedbackMode = 'partial';
     await page.getByRole('button', { name: '获取最新反馈', exact: true }).click();
