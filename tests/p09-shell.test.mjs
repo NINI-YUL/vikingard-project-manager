@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -318,4 +319,24 @@ test('actual timeline displays an observed completion without guessing a missing
     assert.equal(actual.workingDays, undefined);
     assert.equal(timelineActualText(actual), '实：未知 - 11.26');
   }
+});
+
+test('timeline distinguishes pending and failed history without hiding already known actual time',()=>{
+ const pending={semantic:'delivered',historySync:'pending',timing:{development:{unknown:true,rounds:[]}}};
+ assert.equal(timelineActualText(actualTimelineSpan(pending)),'实：历史待同步');
+ assert.equal(timelineActualText(actualTimelineSpan({...pending,historySync:'failed'})),'实：历史同步未完成，请重试');
+ const known={...pending,timing:{development:{unknown:false,rounds:[{start:'2026-11-20T01:00:00Z',end:'2026-11-20T02:00:00Z'}],workingDays:0.1}}};assert.equal(actualTimelineSpan(known).state,'done');
+});
+
+test('history archive adjustment names both outcomes clearly',()=>{
+ const source=readFileSync(new URL('../app/public/version-lifecycle-ui.js',import.meta.url),'utf8');
+ assert.match(source,/取消勾选表示取消纳入/);
+ assert.match(source,/确认取消纳入历史留档/);
+ assert.match(source,/确认纳入历史留档/);
+ assert.match(source,/当前已纳入历史留档/);
+ assert.match(source,/当前未纳入历史留档/);
+ assert.match(source,/save.disabled=!changed/);
+ assert.doesNotMatch(source,/已选入留档/);
+ const styles=readFileSync(new URL('../app/public/shell.css',import.meta.url),'utf8');
+ assert.match(styles,/aria-label="完结版本"\] td:nth-child\(4\) \.button \{ margin-left:18px; \}/);
 });

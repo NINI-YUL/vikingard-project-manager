@@ -60,7 +60,7 @@ export function anomalyCandidates(contexts,mappings,feedback,notifications) {
 }
 
 async function readEvidence(client,corpId) {
- const versions=(await client.query("SELECT v.*,p.corp_id,s.last_status,s.last_error_code,b.unique_id_prefix FROM managed_versions v JOIN source_projects p ON p.id=v.source_project_id LEFT JOIN source_sync_states s ON s.managed_version_id=v.id LEFT JOIN source_bindings b ON b.source_project_id=p.id WHERE p.corp_id=$1 AND v.lifecycle='enrolled' ORDER BY v.id",[corpId])).rows;
+ const versions=(await client.query("SELECT v.*,p.corp_id,s.last_status,s.last_error_code,b.unique_id_prefix FROM managed_versions v JOIN source_projects p ON p.id=v.source_project_id LEFT JOIN source_sync_states s ON s.managed_version_id=v.id LEFT JOIN source_bindings b ON b.source_project_id=p.id WHERE p.corp_id=$1 AND v.lifecycle='enrolled' AND NOT v.resume_pending ORDER BY v.id",[corpId])).rows;
  const contexts=[];
  for(const version of versions) {
   await client.query('SAVEPOINT anomaly_version');

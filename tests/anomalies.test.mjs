@@ -163,7 +163,7 @@ test('anomalies PostgreSQL: lifecycle, real evidence, scoped audit, safe payload
  const db=readJson(process.env.VIKINGPM_TEST_CONFIG);assert.equal(db.database,'vikingpm_p01p02_test');assert.equal(db.host,'127.0.0.1');assert.equal(db.user,'vikingpm_migrator');
  const schema='anomalies_'+randomBytes(8).toString('hex'),setup=poolFor(db);await setup.query('CREATE SCHEMA '+schema);const pool=poolFor({...db,options:'-c search_path='+schema});let server;
  try {
-  assert.equal(await migrate(pool),14);assert.equal(await migrate(pool),0);
+  assert.equal(await migrate(pool),16);assert.equal(await migrate(pool),0);
   await bootstrap(pool,{confirmed:true,corpId:'fake',reason:'隔离验证',people:[{displayName:'管理员',unionId:'owner',role:'owner'},{displayName:'查看者',unionId:'viewer',role:'viewer'}]},'fake');
   const identities=(await pool.query('SELECT p.id,i.union_id,g.role FROM people p JOIN identity_mappings i ON i.person_id=p.id JOIN access_grants g ON g.person_id=p.id')).rows;
   const owner=identities.find(p=>p.union_id==='owner'),viewer=identities.find(p=>p.union_id==='viewer');

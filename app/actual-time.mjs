@@ -92,10 +92,10 @@ export async function saveActualTime(pool,actor,versionId,itemId,input){
   });
 }
 
-export async function refreshActualTimeCorrections(client,versionId){
-  if(!(await client.query('SELECT 1 FROM actual_time_corrections WHERE managed_version_id=$1 AND active LIMIT 1',[versionId])).rowCount)return;
+export async function refreshActualTimeCorrections(client,versionId,itemId=null){
+  if(!(await client.query('SELECT 1 FROM actual_time_corrections WHERE managed_version_id=$1 AND active AND ($2::uuid IS NULL OR work_item_id=$2) LIMIT 1',[versionId,itemId])).rowCount)return;
   const result=await managementResultsFromClient(client,versionId);
-  for(const item of result.items)for(const correction of item.timingCorrections)if(!correction.pending&&!correction.conflicts.includes('range')){
+  for(const item of result.items.filter(i=>!itemId||i.id===itemId))for(const correction of item.timingCorrections)if(!correction.pending&&!correction.conflicts.includes('range')){
     await client.query('UPDATE actual_time_corrections SET last_valid=$2 WHERE id=$1 AND last_valid IS DISTINCT FROM $2::jsonb',[correction.id,correction.effective]);
   }
 }

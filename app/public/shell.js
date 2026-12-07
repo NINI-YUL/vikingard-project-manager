@@ -23,6 +23,8 @@ const ISSUE_NAMES = {
 const state = {
   actor: null,
   actualTimeReady: false,
+  currentFactsSync: false,
+  syncProgress: null,
   versions: null,
   management: new Map(),
   tasks: new Map(),
@@ -169,21 +171,22 @@ function timelineTone(item) {
 }
 
 export function actualTimelineSpan(item, todayKey = dayKey(new Date()), now = new Date()) {
+  const unknownState=item.historySync==='pending'?'history_pending':item.historySync==='failed'?'history_failed':'unknown';
   const timing = item.typeName?.includes('测试') ? item.timing?.test : item.timing?.development;
   const rounds = Array.isArray(timing?.rounds) ? timing.rounds : [];
-  if (!rounds.length) return { state: item.semantic === 'not_started' ? 'not_started' : 'unknown' };
+  if (!rounds.length) return { state: item.semantic === 'not_started' ? 'not_started' : unknownState };
   if (rounds.every(round => !round.start) && dayKey(rounds.at(-1).end)) return { state: 'unknown', end: rounds.at(-1).end };
-  if ((timing.unknown && !timing.dateCorrected) || !todayKey) return { state: 'unknown' };
+  if ((timing.unknown && !timing.dateCorrected) || !todayKey) return { state: unknownState };
   for (const round of rounds) {
     const start = dayKey(round?.start), end = dayKey(round?.end);
-    if (!start || round.unknown || (round.end != null && (!end || end < start))) return { state: 'unknown' };
+    if (!start || round.unknown || (round.end != null && (!end || end < start))) return { state: unknownState };
   }
   const start = rounds[0].start, startKey = dayKey(start);
   const startsLater = value => dayKey(value) > todayKey || (dayKey(value) === todayKey && !/^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(value) > new Date(now));
   if (startsLater(start)) return { state: 'not_started' };
-  if (rounds.some(round => startsLater(round.start))) return { state: 'unknown' };
+  if (rounds.some(round => startsLater(round.start))) return { state: unknownState };
   const end = rounds.at(-1).end ?? null, endKey = end ? dayKey(end) : todayKey;
-  if (endKey < startKey) return { state: 'unknown' };
+  if (endKey < startKey) return { state: unknownState };
   const ended = end !== null;
   const terminal = ['delivered', 'non_delivery'].includes(item.semantic);
   return {
@@ -207,6 +210,8 @@ function timelineStatusText(item) {
 }
 
 export function timelineActualText(actual) {
+  if(actual.state==='history_pending')return '实：历史待同步';
+  if(actual.state==='history_failed')return '实：历史同步未完成，请重试';
   if (actual.state === 'not_started') return '实：未开始';
   if (actual.state === 'unknown') return actual.end ? '实：未知 - ' + timelineShortDay(actual.end) : '实：实际时间不可判断';
   const end = actual.ended ? timelineShortDay(actual.end) : '';
@@ -323,8 +328,8 @@ function api(path, { method = 'GET', body, headers = {} } = {}) {
 async function loadVersions(force = false) {
   if (!force && state.versions) return state.versions;
   const versions = await api('/api/versions');
-  state.versions = versions;
-  return versions;
+  state.versions = versions.filter(v=>(!v.lifecycle||v.lifecycle==='enrolled')&&!v.resumePending);
+  return state.versions;
 }
 
 function managementFor(versionId, force = false) {
@@ -438,6 +443,7 @@ export function syncTargetVersions(versions, selectedVersionId = '') {
 }
 
 async function syncLatestTb() {
+  if(state.syncProgress){try{const targets=syncTargetVersions(await loadVersions(),$('version-select').value);if(!targets.length)throw new ApiError(404,'没有可同步的活跃版本。');await state.syncProgress.start(targets.map(v=>v.id));}catch(e){showMessage(e.message,'error');}return;}
   const control = $('tb-sync');
   if (control.disabled) return;
   const originalText = control.textContent;
@@ -455,7 +461,7 @@ async function syncLatestTb() {
       const batch = targets.slice(index, index + concurrency);
       const settled = await Promise.all(batch.map(async version => {
         try {
-          const result = await api('/api/versions/' + version.id + '/sync', { method: 'POST', body: { reason: '顶部按钮手动获取最新 TB 工单状态' } });
+          const result = await api('/api/versions/' + version.id + '/sync', { method: 'POST', body: { reason: '顶部按钮手动获取最新 TB 工单状态', ...(state.currentFactsSync?{currentOnly:true}:{}) } });
           return { version, result };
         } catch (error) { return { version, error, skipped: error.status === 409 && error.message === '409：该版本正在同步，请稍后刷新' }; }
       }));
@@ -474,14 +480,14 @@ async function syncLatestTb() {
       const detail = targets.length === 1
         ? '同步 ' + succeeded[0].result.importedCount + ' 张工单，' + succeeded[0].result.issueCount + ' 张存在结构问题。'
         : succeeded.length + '/' + targets.length + ' 个版本同步成功。';
-      showMessage('已获取最新 TB。' + detail, 'success');
+      showMessage('已获取最新 TB。' + detail + (state.currentFactsSync?' 当前工单数据已更新；历史动态由后台同步，本次未重读历史。':''), 'success');
     } else {
       const errorNames = { SOURCE_READ_FAILED: 'TB 来源读取未完成，请稍后重试', SOURCE_STRUCTURE_INVALID: '来源数据校验未通过，请检查异常与审计' };
       const parts = ['获取完成：' + succeeded.length + ' 个版本同步成功', skipped.length + ' 个版本正在同步，本次跳过', failed.length + ' 个版本同步失败'];
       if (unattempted) parts.push(unattempted + ' 个版本尚未尝试');
       const details = [
         ...skipped.map(item => item.version.displayName + '：正在同步，本次跳过，请稍后刷新查看结果'),
-        ...failed.map(item => item.version.displayName + '：' + (item.error?.message || errorNames[item.result?.errorCode] || '同步未完成，请稍后重试'))
+        ...failed.map(item => item.version.displayName + '：' + (item.error?.message || item.result?.errorDetail || errorNames[item.result?.errorCode] || '同步未完成，请稍后重试'))
       ];
       showMessage(parts.join('；') + '。' + details.join('；') + (failed.length ? '。未成功更新的版本保留上次成功数据。' : ''), failed.length || unattempted ? 'error' : 'info');
     }
@@ -2381,7 +2387,7 @@ async function renderConfig(view, current) {
   const projectSelect = control('mg-project'), workflowSelect = control('mg-workflow');
   mappingDetails.removeChild(projectSelect); mappingDetails.removeChild(workflowSelect);
   mappingDetails.removeChild(projectLabel); mappingDetails.removeChild(workflowLabel); mappingDetails.remove();
-  const versionsPanel = panel('日常管理版本', '仅显示已批准来源；纳入和同步只读取 Teambition，保留当前事实。');
+  const versionsPanel = panel('版本管理', '');
   versionsPanel.box.classList.add('version-scope-panel');
   pages['version/scope'] = versionsPanel.box;
   const rulesPage = node('div', 'config-rules-workspace');
@@ -2655,82 +2661,21 @@ async function renderConfig(view, current) {
     }
     calendarBoard.append(controls, legend, weekdays, days);
   }
-  async function showVersions() {
-    const loadingBox = loading('正在读取版本范围…'); versionsPanel.body.replaceChildren(loadingBox);
-    try {
-      const [versions, status] = await Promise.all([api('/api/versions'), api('/api/status').catch(() => null)]);
-      const lifecycleNames = { enrolled: '已纳入', stopped: '停止纳入', ended: '已结束' };
-      const lifecycleTone = { enrolled: 'green', stopped: 'amber', ended: 'amber' };
-      const rows = versions.map(version => {
-        const row = node('tr', 'version-scope-row');
-        const versionCell = node('td');
-        versionCell.append(node('b', null, version.displayName));
-        const ownerCell = node('td');
-        ownerCell.append(node('div', null, version.ownerName || '待确认'));
-        if (!version.ownerConfirmed) ownerCell.append(node('div', 'note', '负责人身份待确认'));
-        const lifecycleCell = node('td');
-        lifecycleCell.append(node('span', 'pill ' + (lifecycleTone[version.lifecycle ?? 'enrolled'] || 'amber'), lifecycleNames[version.lifecycle ?? 'enrolled'] || '状态待核对'));
-        const syncCell = node('td');
-        syncCell.append(statusNode(version), node('div', 'note', formatDate(version.lastSuccessAt)));
-        const automationCell = node('td');
-        automationCell.append(node('div', null, !status ? '调度状态读取失败' : !status.pollingEnabled ? '自动轮询未启用' : !version.ownerConfirmed ? '负责人待确认' : '自动轮询已启用'), node('div', 'note', status?.pollingEnabled && version.ownerConfirmed ? '下次检查：' + formatDate(version.nextDueAt) : '需要人工核对后恢复'));
-        const bindingCell = node('td');
-        bindingCell.append(node('span', 'pill ' + (version.bindingVerifiedAt ? 'green' : 'amber'), version.bindingVerifiedAt ? '已核对' : '待首次核对'));
-        const actions = node('td', 'config-row-actions'); actions.append(link('查看任务', versionHash(version.id), 'row-link'));
-        if (editable && (!version.lifecycle || version.lifecycle === 'enrolled')) {
-          const sync = button('读取来源并同步', async () => { sync.disabled = true; try { await syncOne(version); } finally { sync.disabled = false; } }, 'button small'); actions.append(sync);
-        }
-        row.append(versionCell, ownerCell, node('td', null, formatDate(version.syncStartAt)), lifecycleCell, syncCell, automationCell, bindingCell, actions); return row;
-      });
-      const table = buildTable('版本范围', ['版本', '负责人', 'Teambition 同步起点', '本系统状态', '最近同步', '自动同步', '来源绑定', '操作'], rows, '尚未纳入版本。');
-      table.classList.add('version-scope-table-wrap');
-      table.querySelector('table')?.classList.add('version-scope-table');
-      versionsPanel.body.replaceChildren(table, node('p', 'note', '来源未提供的 TB 计划和状态不推测填写。移除、停止、恢复及结束管理尚无正式接口，本页保留当前事实。'));
-    } catch (error) { versionsPanel.body.replaceChildren(errorCard(error.message, showVersions)); }
+  // The running server may still use the previous API while serving updated static files.
+  const lifecycleReady=(await api('/api/status').catch(()=>null))?.versionLifecycle===true;
+  const lifecycle=lifecycleReady?(await import('./version-lifecycle-ui.js')).setupVersionLifecycle({api,node,button,buildTable,formatDate,host:versionsPanel.body,forms,editable,onChanged:async()=>{state.versions=null;state.management.clear();await management.refresh();populateVersionSelect(await loadVersions(true));},syncOne}):{
+    async refresh(){try{const versions=await api('/api/versions');const rows=versions.filter(v=>!v.lifecycle||v.lifecycle==='enrolled').map(v=>{const row=node('tr'),actions=node('td');if(editable)actions.append(button('同步',()=>syncOne(v)));row.append(node('td',null,v.displayName),node('td',null,v.ownerName||'待确认'),node('td',null,formatDate(v.syncStartAt)),statusCell(v),actions);return row;});versionsPanel.body.replaceChildren(buildTable('版本管理',['TB 版本','负责人','同步起点','最近同步','操作'],rows,'暂无活跃版本'),node('p','note','版本管理更新尚未启用，当前可查看版本并同步。'));}catch(e){versionsPanel.body.replaceChildren(errorCard(e.message,showVersions));}},
+    openEnrollment(){}
+  };
+  async function showVersions(){await lifecycle.refresh();}
+  async function syncOne(version,providedReason){
+    const reason=providedReason||window.prompt('请填写本次同步原因。取消则不执行。');if(!reason?.trim())return;
+    feedback.textContent='正在获取 '+version.displayName+' 的当前工单快照…';
+    try{const result=await api('/api/versions/'+version.id+'/sync',{method:'POST',body:{reason}});feedback.textContent=result.status==='succeeded'?'同步完成：'+result.importedCount+' 张任务。':'版本已保存，同步失败：'+result.errorCode+'。请在版本列表重试。';clearVersionCaches(version.id);state.versions=null;await showVersions();}
+    catch(error){feedback.textContent='同步未完成：'+error.message+'。版本记录已保留，请刷新核对并重试。';}
   }
-  async function syncOne(version) {
-    const reason = window.prompt('请填写本次同步原因。取消则不执行。'); if (!reason?.trim()) return;
-    try {
-      const result = await api('/api/versions/' + version.id + '/sync', { method: 'POST', body: { reason } });
-      feedback.textContent = result.status === 'succeeded' ? '同步完成：' + result.importedCount + ' 张任务。' : '同步失败：' + result.errorCode + '。已有数据保留。';
-      clearVersionCaches(version.id); await showVersions();
-    } catch (error) { feedback.textContent = '同步未完成：' + error.message + '。请先刷新核对结果，不要重复提交。'; }
-  }
-  const refreshVersions = button('刷新版本列表', showVersions, 'button small'); versionsPanel.head.append(refreshVersions);
-  const enrollment = node('dialog', 'config-v2-dialog'); enrollment.setAttribute('aria-label', '选择版本'); forms.append(enrollment);
-  async function openEnrollment() {
-    enrollment.replaceChildren(node('h2', 'section-title', '选择版本'), loading('正在读取已批准候选版本与负责人…'));
-    enrollment.showModal();
-    try {
-      const [choices, people] = await Promise.all([api('/api/source-candidates'), api('/api/version-people')]);
-      const form = node('form', 'config-enrollment');
-      const candidate = node('select', 'select'), owner = node('select', 'select'), reason = node('textarea', 'input');
-      const addField = (title, element) => { element.setAttribute('aria-label', title); const label = node('label', 'field'); label.append(node('span', null, title), element); form.append(label); };
-      for (const [select, title] of [[candidate, '请选择版本'], [owner, '请选择负责人']]) { select.required = true; const option = node('option', null, title); option.value = ''; select.append(option); }
-      for (const choice of choices) { const option = node('option', null, choice.projectName + ' · ' + choice.versionName); option.value = choice.versionId; option.dataset.project = choice.projectId; candidate.append(option); }
-      for (const person of people) { const option = node('option', null, person.displayName); option.value = person.id; owner.append(option); }
-      reason.required = true; reason.maxLength = 500;
-      addField('Teambition 版本', candidate); addField('版本负责人', owner); addField('核对依据与纳入原因', reason);
-      form.append(node('p', 'note', '启用时补齐当前工单结构与状态；起点前的流转和历时不自动追溯。同一版本重复确认仅核对负责人，不改变原同步起点。'));
-      const errorText = node('p', 'error-box'); errorText.hidden = true; errorText.setAttribute('role', 'alert');
-      const actions = node('div', 'section-actions');
-      const save = button('核对来源并确认', () => {}, 'button primary'); save.type = 'submit'; save.disabled = !choices.length || !people.length;
-      actions.append(button('取消', () => enrollment.close(), 'button small'), save); form.append(errorText, actions);
-      form.addEventListener('submit', async event => {
-        event.preventDefault(); if (!form.reportValidity()) return; save.disabled = true;
-        try {
-          await api('/api/versions', { method: 'POST', body: { projectId: candidate.selectedOptions[0].dataset.project, versionId: candidate.value, ownerId: owner.value, reason: reason.value } });
-          enrollment.close(); feedback.textContent = '已确认版本与负责人；请同步来源读取当前快照。'; state.versions = null;
-          await showVersions();
-          try { await management.refresh(); populateVersionSelect(await loadVersions(true)); }
-          catch { feedback.textContent = '版本已确认，但配置刷新失败；请刷新配置核对，无需重复确认。'; }
-        } catch (error) { errorText.hidden = false; errorText.textContent = '确认未完成：' + error.message + '。若请求中断，请先刷新列表核对保存结果。'; }
-        finally { save.disabled = false; }
-      });
-      enrollment.replaceChildren(node('h2', 'section-title', '选择版本'), form);
-    } catch (error) { enrollment.replaceChildren(errorCard(error.message), button('关闭', () => enrollment.close(), 'button small')); }
-  }
-  const enroll = button('选择版本', openEnrollment, 'button primary'); enroll.hidden = !editable; versionsPanel.head.append(enroll);
+  // The existing page refresh also refreshes version lifecycle records.
+  const enroll=button('选择版本',lifecycle.openEnrollment,'button primary');enroll.hidden=!editable||!lifecycleReady;versionsPanel.head.append(enroll);
   const personEditor = node('dialog', 'config-v2-dialog person-dialog'); personEditor.setAttribute('aria-label', '编辑人员配置'); forms.append(personEditor);
   function openPersonEditor(person, kind) {
     const form = node('form', 'config-person-editor');
@@ -2861,7 +2806,9 @@ async function boot() {
       }
       throw error;
     }
-    state.actualTimeReady = (await api('/api/status').catch(() => null))?.actualTimeBatch === true;
+    const capabilities=await api('/api/status').catch(() => null);
+    state.actualTimeReady = capabilities?.actualTimeBatch === true;
+    state.currentFactsSync = capabilities?.currentFactsSync === true;
     if (!state.actor) return;
     $('boot').hidden = true;
     $('login-view').hidden = true;
@@ -2872,6 +2819,7 @@ async function boot() {
     $('source-sync-controls').hidden = !canSync;
     $('tb-sync').hidden = !canSync;
     $('feedback-sync').hidden = !canSync;
+    if(capabilities?.syncProgress===true){const {setupTbSyncProgress}=await import('./tb-sync-ui.js');state.syncProgress=setupTbSyncProgress({api,node,button,host:$('message'),control:$('tb-sync'),versionSelect:$('version-select'),editable:canSync,showMessage,onDataChanged:async({automatic=false}={})=>{state.management.clear();state.tasks.clear();state.versions=null;state.personnel.clear();if(!automatic||(!state.taskDrawer&&['action','versions','versionDetail','requirements'].includes(parseHash(location.hash).name)))await route();}});void state.syncProgress.refresh();}
     if (canSync) {
       $('tb-sync').addEventListener('click', syncLatestTb);
       $('feedback-sync').addEventListener('click', syncLatestFeedback);

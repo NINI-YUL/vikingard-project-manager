@@ -1,0 +1,1 @@
+PASS P09 browser: desktop/mobile version and requirement workspaces, actual timeline date alignment, actual-time editing/restore/stale saves and task drawers, function scopes, data tab, pagination, task deep link, delayed navigation, failures, expired session, viewer restrictions, owner config preview/save and audit.

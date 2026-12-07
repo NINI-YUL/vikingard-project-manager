@@ -28,7 +28,7 @@ export function evaluateFeedback(record,raw,context) {
   if(task) {
     const bySource=new Map(items.filter(i=>i.managed_version_id===task.managed_version_id).map(i=>[i.source_task_id,i]));
     const parent=bySource.get(task.parent_source_task_id);
-    if(version?.lifecycle!=='enrolled'||!version.owner_id)reasons.push('版本未活跃或负责人未确认');
+    if((version?.lifecycle!=='enrolled'||version?.resume_pending)||!version.owner_id)reasons.push('版本未活跃或负责人未确认');
     if(sync?.last_status!=='succeeded')reasons.push('当前来源读取未成功，反馈资格待重新核对');
     if(!periods.some(p=>p.managed_version_id===version?.id&&!p.ended_at&&record.created_time>=milliseconds(p.started_at)))reasons.push('提交不在当前已确认跟踪区间');
     if(objectKind(task,bySource)!=='professional'||!functions.includes(task.function_name)||task.function_resolution!=='confirmed')reasons.push('不属于已确认职能的核心专业子单');
@@ -112,7 +112,10 @@ export async function revalidateFeedback(client,versionId=null) {
 export async function persistFeedback(client,source,records,{revalidate=true,versionId=null}={}) {
   if(!Array.isArray(records)||records.length>10000||Buffer.byteLength(JSON.stringify(records))>8*1024*1024)throw new Error('反馈读取范围不合法');
   await client.query('SELECT pg_advisory_xact_lock(184112,6)');
-  await client.query('UPDATE feedback_records SET source_present=false WHERE source_id=$1',[source.id]);
+  const inactive=(await client.query(`SELECT w.id,w.visible_key FROM work_items w JOIN managed_versions v ON v.id=w.managed_version_id WHERE v.source_project_id=$1 AND (v.lifecycle<>'enrolled' OR v.resume_pending)`,[source.source_project_id])).rows;
+  const prefix=(await client.query('SELECT unique_id_prefix FROM source_bindings WHERE source_project_id=$1',[source.source_project_id])).rows[0]?.unique_id_prefix;
+  const frozen=new Set((await client.query('SELECT id,source_record_id FROM feedback_records WHERE source_id=$1 AND work_item_id=ANY($2::uuid[])',[source.id,inactive.map(i=>i.id)])).rows.map(r=>r.source_record_id));
+  await client.query('UPDATE feedback_records SET source_present=false WHERE source_id=$1 AND NOT(source_record_id=ANY($2::text[]))',[source.id,[...frozen]]);
   const ids=new Set(),discarded=[];
   for(const raw of records) {
     if(typeof raw?.id!=='string'||!raw.id||raw.id.length>200||ids.has(raw.id))throw new Error('反馈记录标识缺失或重复');
@@ -122,6 +125,7 @@ export async function persistFeedback(client,source,records,{revalidate=true,ver
   if(discarded.length)await client.query('SELECT forget_discarded_feedback($1,$2::text[])',[source.id,discarded]);
   for(const raw of records) {
     if(feedbackDisposition(raw)==='discarded')continue;
+    if(frozen.has(raw.id)||inactive.some(w=>prefix+'-'+w.visible_key===raw.fields?.['TB工单id']))continue;
     const created=Number.isSafeInteger(raw.createdTime)&&raw.createdTime>0?raw.createdTime:null;
     await client.query('INSERT INTO feedback_records(id,source_id,source_record_id,created_time,created_by_union_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(source_id,source_record_id) DO NOTHING',[randomUUID(),source.id,raw.id,created,raw.createdBy?.unionId??null]);
     const record=(await client.query('SELECT id FROM feedback_records WHERE source_id=$1 AND source_record_id=$2',[source.id,raw.id])).rows[0];

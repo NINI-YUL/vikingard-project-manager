@@ -1,0 +1,88 @@
+{
+  "checks": [
+    {
+      "width": 1440,
+      "overflow": false
+    },
+    {
+      "width": 1100,
+      "overflow": false
+    },
+    {
+      "width": 390,
+      "overflow": false
+    }
+  ],
+  "styleChecks": [
+    {
+      "width": 1440,
+      "dateInput": {
+        "prototype": {
+          "fontSize": "12px",
+          "fontWeight": "600",
+          "height": "44px",
+          "borderRadius": "7px",
+          "padding": "7px 11px"
+        },
+        "implementation": {
+          "fontSize": "12px",
+          "fontWeight": "600",
+          "height": "44px",
+          "borderRadius": "7px",
+          "padding": "7px 11px"
+        }
+      }
+    },
+    {
+      "width": 1100,
+      "dateInput": {
+        "prototype": {
+          "fontSize": "12px",
+          "fontWeight": "600",
+          "height": "44px",
+          "borderRadius": "7px",
+          "padding": "7px 11px"
+        },
+        "implementation": {
+          "fontSize": "12px",
+          "fontWeight": "600",
+          "height": "44px",
+          "borderRadius": "7px",
+          "padding": "7px 11px"
+        }
+      }
+    },
+    {
+      "width": 390,
+      "dateInput": {
+        "prototype": {
+          "fontSize": "12px",
+          "fontWeight": "600",
+          "height": "44px",
+          "borderRadius": "7px",
+          "padding": "7px 11px"
+        },
+        "implementation": {
+          "fontSize": "12px",
+          "fontWeight": "600",
+          "height": "44px",
+          "borderRadius": "7px",
+          "padding": "7px 11px"
+        }
+      }
+    }
+  ],
+  "errors": [],
+  "consoleErrors": [],
+  "writes": [
+    {
+      "action": "stop",
+      "token": "token",
+      "reason": "保留输入验收",
+      "confirmed": true
+    }
+  ],
+  "fonts": true,
+  "fixtureOnly": true,
+  "previousServerCompatible": true
+}

@@ -1,3 +1,4 @@
+import {enqueueTbSync,readTbSync,retryTbSync} from './tb-sync-jobs.mjs';
 import {readAnomalies,refreshAnomalies} from './anomalies.mjs';
 import {readPersonnel,setPersonnelPosition} from './personnel.mjs';
 import {reviewDeletion} from './manual-deletion.mjs';
@@ -10,9 +11,12 @@ import { createServer as httpsServer } from 'node:https';
 import { readFileSync } from 'node:fs';
 import { Denied, requireRole, authenticate, logout, listPeople, changePerson, createIdentity } from './security.mjs';
 import { beginLogin, completeLogin } from './dingtalk.mjs';
+import {lifecyclePreview,lifecycleRecords,changeLifecycle,prepareResume,enrollmentPreview} from './version-lifecycle.mjs';
 import { enrollVersion, syncVersion } from './version-source.mjs';
 
 const assets = new Map([['/', ['text/html; charset=utf-8','index.html']],['/acceptance', ['text/html; charset=utf-8','acceptance.html']],['/acceptance.html', ['text/html; charset=utf-8','acceptance.html']],['/app.js',['text/javascript; charset=utf-8','app.js']],['/shell.js',['text/javascript; charset=utf-8','shell.js']],['/shell.css',['text/css; charset=utf-8','shell.css']],['/function-catalog.mjs',['text/javascript; charset=utf-8','../function-catalog.mjs']],['/feedback-ui.js',['text/javascript; charset=utf-8','feedback-ui.js']],['/management-ui.js',['text/javascript; charset=utf-8','management-ui.js']],['/style.css',['text/css; charset=utf-8','style.css']]]);
+assets.set('/tb-sync-ui.js', ['text/javascript; charset=utf-8', 'tb-sync-ui.js']);
+assets.set('/version-lifecycle-ui.js', ['text/javascript; charset=utf-8', 'version-lifecycle-ui.js']);
 assets.set('/position-catalog.mjs', ['text/javascript; charset=utf-8', '../position-catalog.mjs']);
 assets.set('/management-forms.html', ['text/html; charset=utf-8', 'management-forms.html']);
 for (const weight of [400, 500, 600, 700]) {
@@ -35,7 +39,7 @@ async function body(req,limit=8192) {
   try { const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') throw 0; return parsed; }
   catch { throw new Denied(400,'请求格式错误'); }
 }
-export function createApplication(pool,config,{ loginResolver, source, feedbackReader } = {}) {
+export function createApplication(pool,config,{ loginResolver, source, feedbackReader, syncProgress=false } = {}) {
   const handle = async (req,res) => {
     res.setHeader('Cache-Control','no-store');
     res.setHeader('Referrer-Policy','no-referrer');
@@ -116,11 +120,22 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         return reply(200,path.endsWith('/verify')?await verifyMappings(pool,actor,input):await changeManagement(pool,actor,input,path.endsWith('/save')));
       }
       if (req.method === 'GET' && path === '/api/me') return reply(200,actor);
-      if (req.method === 'GET' && path === '/api/status') return reply(200,{batch:'P09',actualTimeEditing:true,actualTimeBatch:true,sourceConfigured:Boolean(source),pollingEnabled:Boolean(config.teambition?.pollingEnabled),message:'P09 正式页面壳、真实版本列表与任务下钻已接入；完整管理页面仍在开发。'});
+      if (req.method === 'GET' && path === '/api/status') return reply(200,{batch:'P09',versionLifecycle:true,currentFactsSync:true,syncProgress,actualTimeEditing:true,actualTimeBatch:true,sourceConfigured:Boolean(source),pollingEnabled:Boolean(config.teambition?.pollingEnabled),message:'P09 正式页面壳、真实版本列表与任务下钻已接入；完整管理页面仍在开发。'});
       if (req.method === 'GET' && path === '/api/version-people') {
         requireRole(actor,'admin');
         return reply(200,(await pool.query('SELECT p.id,p.display_name AS "displayName" FROM people p JOIN identity_mappings i ON i.person_id=p.id WHERE p.active AND i.enabled AND i.confirmed AND i.corp_id=$1 ORDER BY p.display_name,p.id',[config.dingtalk.corpId])).rows);
       }
+      if(req.method==='POST'&&path==='/api/versions/enrollment-preview'){requireRole(actor,'admin');if(!source)throw new Denied(409,'来源读取尚未配置');return reply(200,await enrollmentPreview(pool,actor,await body(req),source));}
+      if(req.method==='GET'&&path==='/api/version-lifecycle')return reply(200,await lifecycleRecords(pool,actor));
+      const resumePreviewTarget=path.match(/^\/api\/versions\/([0-9a-f-]{36})\/lifecycle\/resume-preview$/i);
+      if(resumePreviewTarget&&req.method==='POST'){requireRole(actor,'admin');if(!source)throw new Denied(409,'来源读取尚未配置');return reply(200,await prepareResume(pool,actor,resumePreviewTarget[1],binding=>source.read(binding)));}
+      const lifecycleTarget=path.match(/^\/api\/versions\/([0-9a-f-]{36})\/lifecycle$/i);
+      if(lifecycleTarget&&req.method==='GET')return reply(200,await lifecyclePreview(pool,actor,lifecycleTarget[1]));
+      if(lifecycleTarget&&req.method==='POST')return reply(200,await changeLifecycle(pool,actor,lifecycleTarget[1],await body(req,2*1024*1024)));
+      if(path==='/api/tb-sync'&&req.method==='GET'){if(!syncProgress)throw new Denied(503,'同步进度尚未启用');return reply(200,await readTbSync(pool,actor));}
+      if(path==='/api/tb-sync'&&req.method==='POST'){requireRole(actor,'admin');if(!syncProgress)throw new Denied(503,'同步进度尚未启用');const value=await body(req);if(Object.keys(value).some(k=>k!=='versionIds'))throw new Denied(400,'同步参数不受支持');return reply(202,await enqueueTbSync(pool,actor,value.versionIds));}
+      const syncRetry=path.match(/^\/api\/tb-sync\/([0-9a-f-]{36})\/retry$/i);
+      if(syncRetry&&req.method==='POST'){requireRole(actor,'admin');if(!syncProgress)throw new Denied(503,'同步进度尚未启用');const value=await body(req);if(Object.keys(value).length)throw new Denied(400,'重试参数不受支持');return reply(202,await retryTbSync(pool,actor,syncRetry[1]));}
       if (req.method === 'GET' && path === '/api/source-candidates') {
         requireRole(actor,'admin');
         if (!source) return reply(200,[]);
@@ -130,7 +145,7 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         return reply(200,choices);
       }
       if (req.method === 'GET' && path === '/api/versions') {
-        const rows = await pool.query(`SELECT v.id,v.source_version_id AS "sourceVersionId",v.display_name AS "displayName",v.lifecycle,v.sync_start_at AS "syncStartAt",v.enrolled_at AS "enrolledAt",v.owner_id AS "ownerId",person.display_name AS "ownerName",p.teambition_project_id AS "projectId",p.display_name AS "projectName",s.last_status AS "syncStatus",s.last_success_at AS "lastSuccessAt",s.last_error_code AS "lastErrorCode",s.next_due_at AS "nextDueAt",s.failure_count AS "failureCount",EXISTS(SELECT 1 FROM identity_mappings oi JOIN people op ON op.id=oi.person_id WHERE oi.person_id=v.owner_id AND oi.enabled AND oi.confirmed AND op.active AND oi.corp_id=p.corp_id) AS "ownerConfirmed",b.unique_id_prefix AS "uniqueIdPrefix",p.config_version AS "configVersion",b.verified_at AS "bindingVerifiedAt" FROM managed_versions v JOIN source_projects p ON p.id=v.source_project_id LEFT JOIN people person ON person.id=v.owner_id LEFT JOIN source_sync_states s ON s.managed_version_id=v.id LEFT JOIN source_bindings b ON b.source_project_id=p.id ORDER BY v.enrolled_at,v.id`);
+        const rows = await pool.query(`SELECT EXISTS(SELECT 1 FROM tb_sync_jobs q WHERE q.managed_version_id=v.id) OR EXISTS(SELECT 1 FROM source_sync_runs r WHERE r.managed_version_id=v.id) OR EXISTS(SELECT 1 FROM work_items w WHERE w.managed_version_id=v.id) AS "hasManagementData",v.id,v.source_version_id AS "sourceVersionId",v.display_name AS "displayName",v.lifecycle,v.source_metadata AS "sourceMetadata",v.resume_pending AS "resumePending",v.sync_start_at AS "syncStartAt",v.enrolled_at AS "enrolledAt",v.owner_id AS "ownerId",person.display_name AS "ownerName",p.teambition_project_id AS "projectId",p.display_name AS "projectName",s.last_status AS "syncStatus",s.last_success_at AS "lastSuccessAt",s.last_error_code AS "lastErrorCode",s.next_due_at AS "nextDueAt",s.failure_count AS "failureCount",EXISTS(SELECT 1 FROM identity_mappings oi JOIN people op ON op.id=oi.person_id WHERE oi.person_id=v.owner_id AND oi.enabled AND oi.confirmed AND op.active AND oi.corp_id=p.corp_id) AS "ownerConfirmed",b.unique_id_prefix AS "uniqueIdPrefix",p.config_version AS "configVersion",b.verified_at AS "bindingVerifiedAt" FROM managed_versions v JOIN source_projects p ON p.id=v.source_project_id LEFT JOIN people person ON person.id=v.owner_id LEFT JOIN source_sync_states s ON s.managed_version_id=v.id LEFT JOIN source_bindings b ON b.source_project_id=p.id ORDER BY v.enrolled_at,v.id`);
         return reply(200,rows.rows);
       }
       if (req.method === 'POST' && path === '/api/versions') {
@@ -170,12 +185,12 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
       if (req.method === 'POST' && syncTarget) {
         requireRole(actor,'admin');
         const value=await body(req);
-        if (Object.keys(value).some(k=>k!=='reason')) throw new Denied(400,'同步字段不合法');
+        if (Object.keys(value).some(k=>!['reason','currentOnly'].includes(k)) || (value.currentOnly!==undefined&&typeof value.currentOnly!=='boolean')) throw new Denied(400,'同步字段不合法');
         if (!source) throw new Denied(503,'来源读取尚未配置');
         return reply(200,await syncVersion(pool,syncTarget[1],binding=>{
           if (binding.corpId!==config.dingtalk.corpId) throw new Error('来源企业不匹配');
           return source.read(binding);
-        },{actorId:actor.id,reason:value.reason,intervalSeconds:config.teambition?.pollIntervalSeconds??900}));
+        },{actorId:actor.id,reason:value.reason,intervalSeconds:config.teambition?.pollIntervalSeconds??900,includeActivities:value.currentOnly!==true}));
       }
       if (req.method === 'POST' && path === '/auth/logout') {
         await logout(pool,jar.vpm_session); res.setHeader('Set-Cookie',cookie(config,'vpm_session','',0)); return reply(200,{ok:true});

@@ -52,10 +52,13 @@ try {
     await pool.query('GRANT SELECT,INSERT,UPDATE ON anomaly_issues TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT ON anomaly_events TO vikingpm_app');
     await pool.query('GRANT USAGE ON SEQUENCE anomaly_issues_id_seq,anomaly_events_id_seq TO vikingpm_app');
-    await pool.query('GRANT SELECT,INSERT ON audit_events TO vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT ON audit_events,version_lifecycle_events TO vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT,UPDATE ON version_closures TO vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT ON version_restore_previews TO vikingpm_app');
     await pool.query('GRANT USAGE ON SEQUENCE audit_events_id_seq TO vikingpm_app');
     await pool.query('GRANT SELECT ON schema_migrations TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT,UPDATE ON source_projects,managed_versions,tracking_periods,source_sync_states,source_sync_runs,work_items,source_bindings TO vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT,UPDATE ON tb_sync_jobs,tb_sync_items TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT,UPDATE,DELETE ON management_state,management_rules,calendar_days,status_mappings,function_exemptions TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT ON plan_baselines TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT,UPDATE ON actual_time_corrections TO vikingpm_app');
@@ -73,7 +76,12 @@ try {
     if (config.database !== 'vikingpm' || config.user !== 'vikingpm_migrator' || config.host !== '127.0.0.1' || config.port !== 55432) throw new Error();
     pool = poolFor(config); stage = 'migrate';
     const count = await migrate(pool);
+    await pool.query('GRANT SELECT,INSERT ON version_lifecycle_events TO vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT,UPDATE ON version_closures TO vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT ON version_restore_previews TO vikingpm_app');
+
     await pool.query('GRANT SELECT,INSERT,UPDATE ON source_projects,managed_versions,tracking_periods,source_sync_states,source_sync_runs,work_items,source_bindings TO vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT,UPDATE ON tb_sync_jobs,tb_sync_items TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT,UPDATE,DELETE ON management_state,management_rules,calendar_days,status_mappings,function_exemptions TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT ON plan_baselines TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT,UPDATE ON actual_time_corrections TO vikingpm_app');

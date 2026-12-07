@@ -55,3 +55,38 @@ test('feedback facts read skips every activity query while full sync still reads
  assert.equal(activities,0);assert.equal(facts.activities,undefined);assert.equal(facts.items.length,1);assert.ok(facts.binding.statusDefinitions.length);
  await source.read({projectId:project,sourceVersionId:version});assert.equal(activities,1);
 });
+
+test('candidate project and iteration reads run in parallel without skipping project validation',async()=>{
+ let finishProject,projectReads=0,iterationReads=0;
+ const waiting=new Promise(resolve=>{finishProject=resolve;});
+ const source=createTeambitionSource(config,fake({query:async args=>{projectReads++;await waiting;return fake()('query',args);},'sprint-query':async args=>{iterationReads++;return fake()('sprint-query',args);}}));
+ const pending=source.listVersions();
+ assert.equal(projectReads,1);assert.equal(iterationReads,1);
+ finishProject();assert.equal((await pending).length,2);
+ await assert.rejects(createTeambitionSource(config,fake({query:async()=>({result:[{id:project,organizationId:'other',name:'wrong'}]})})).listVersions(),/来源企业或项目不匹配/);
+});
+
+test('current facts refresh avoids 1179 history queries and diagnostics contain no provider data',async()=>{
+ let activities=0;
+ const tasks=Array.from({length:1179},(_,i)=>({id:(i+100).toString(16).padStart(24,'0'),projectId:project,sprintId:version,isArchived:false,sfcId:type,tfsId:status,content:'测试'+i,customfields:[]}));
+ const source=createTeambitionSource(config,fake({'task-query':async()=>({result:tasks}),'task-activity':async()=>{activities++;return {result:[]};}}));
+ const current=await source.read({projectId:project,sourceVersionId:version,includeActivities:false});
+ assert.equal(current.items.length,1179);assert.equal(activities,0);assert.equal(current.activities,undefined);assert.equal(current.sourceDiagnostics.queries['task-query'].count,1);
+ await source.read({projectId:project,sourceVersionId:version});assert.equal(activities,1179);
+ const failing=createTeambitionSource(config,fake({'task-query':async()=>{const e=new Error('FAKE_SECRET');e.sourceFailureKind='timeout';throw e;}}));
+ await assert.rejects(failing.read({projectId:project,sourceVersionId:version,includeActivities:false}),e=>e.sourceDiagnostics.failure.action==='task-query'&&e.sourceDiagnostics.failure.kind==='timeout'&&!JSON.stringify(e).includes('FAKE_SECRET')&&!e.stack.includes('FAKE_SECRET'));
+});
+test('CLI failure categorization keeps timeout and throttling evidence without raw errors',async()=>{
+ for(const [error,kind] of [[{killed:true,signal:'SIGTERM'},'timeout'],[{stdout:JSON.stringify({code:429,errorMessage:'FAKE_SECRET'})},'rate_limited']]){
+  const query=createCliQuery(config.cliPath,async()=>{throw Object.assign(new Error('FAKE_SECRET'),error);});
+  await assert.rejects(query('task-query',[]),e=>e.sourceFailureKind===kind&&!JSON.stringify(e).includes('FAKE_SECRET')&&!e.stack.includes('FAKE_SECRET'));
+ }
+});
+
+test('taskwise history reads every page and rejects incomplete pagination without returning partial history',async()=>{
+ let calls=0;const taskId='3'.repeat(24);
+ const query=fake({'task-activity':async args=>{calls++;return {result:[{id:args.includes('--page-token')?'second':'first'}],nextPageToken:args.includes('--page-token')?'':'next'};}});
+ const source=createTeambitionSource(config,query);const result=await source.readHistory({projectId:project,sourceTaskId:taskId});assert.equal(calls,2);assert.equal(result.activities.length,2);assert.ok(result.activities.every(e=>e.sourceTaskId===taskId));
+ await assert.rejects(source.readHistory({projectId:'0'.repeat(24),sourceTaskId:taskId}),/来源超出/);assert.equal(calls,2);
+ const incomplete=createTeambitionSource(config,fake({'task-activity':async args=>{if(args.includes('--page-token'))throw Error('page failed');return {result:[{id:'first'}],nextPageToken:'next'};}}));await assert.rejects(incomplete.readHistory({projectId:project,sourceTaskId:taskId}));
+});

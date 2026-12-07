@@ -279,6 +279,10 @@ td.empty-cell { padding: 28px 14px; color: var(--ink-3); text-align: center; }
 .requirement-page .version-switchers { display: flex; flex-direction: row; align-items: center; gap: 8px; width: min(460px, 100%); }
 .requirement-page .version-switchers .select-label, .requirement-page .version-switchers .requirement-picker { width: auto; min-width: 0; flex: 1 1 0; }
 .requirement-page .version-switchers .select { width: 100%; min-width: 0; }
+@media (min-width: 761px) {
+  .top .toolbar { flex-wrap: nowrap; }
+  .requirement-page .version-switchers { flex: 0 1 460px; }
+}
 .requirement-overview { display: grid; grid-template-columns: minmax(360px, 1.45fr) minmax(420px, 1fr); gap: 26px; align-items: center; padding: 24px 28px; }
 .requirement-title { margin: 3px 0 5px; color: var(--ink); font-size: 24px; line-height: 1.25; }
 .requirement-meta { color: var(--ink-3); font-size: 12px; }
@@ -1168,3 +1172,112 @@ body.v2-page {
 
 .anomaly-page .link-button { margin:0; color:#3156d3; text-decoration:none; }
 .anomaly-page .anomaly-delete { margin-top:2px; }
+/* V2 version range: values verified against the rendered prototype. */
+.config-page .version-scope-panel .config-v2-section-body { padding: 0; }
+.config-page .version-scope-panel .config-v2-section-head { padding: 16px; }
+.config-page .version-scope-panel h2,.config-page .lifecycle-records h2 { font-size:14px; font-weight:600; color:#344054; }
+.config-page .version-scope-panel .table-scroll { max-width:100%; overflow:auto; }
+.config-page .version-scope-panel table { width:100%; min-width:680px; table-layout:auto; border-collapse:collapse; }
+.config-page .version-scope-panel th { background:#f8fafc; font-size:11px; font-weight:500; color:#687185; padding:12px 16px; text-align:left; border-bottom:1px solid #e7eaf0; }
+.config-page .version-scope-panel td { padding:17px 16px; font-size:12px; color:#465064; border-bottom:1px solid #edf0f5; vertical-align:top; overflow-wrap:anywhere; }
+.config-page .version-scope-panel .note { font-size:11px; line-height:1.6; color:#687185; }
+.config-page .version-scope-panel > .config-v2-section-body > .note { padding:12px 16px; }
+.config-page .lifecycle-records { margin-top:18px; border-top:1px solid #e9edf4; }
+.config-page .lifecycle-records > h2 { margin:0; padding:16px; }
+.config-page .version-scope-panel td button:not(.primary) { color:#3156d3; border:0; background:transparent; padding:2px 0; font-size:12px; box-shadow:none; }
+.config-page .version-scope-panel td button:disabled { color:#98a2b3; cursor:not-allowed; }
+.config-page .version-scope-panel .config-row-actions { display:table-cell; white-space:normal; min-width:150px; }
+.config-page .version-scope-panel .config-row-actions button { margin:0 10px 8px 0; }
+.config-page .lifecycle-dialog { width:min(720px,calc(100vw - 32px)); max-height:calc(100dvh - 40px); overflow:hidden; font-size:12px; }
+.config-page .lifecycle-dialog[open] { display:flex; flex-direction:column; }
+.config-page .lifecycle-head { display:flex; align-items:start; justify-content:space-between; gap:16px; padding:18px 22px; border-bottom:1px solid #e9edf4; flex-shrink:0; }
+.config-page .lifecycle-head h2 { font-size:16px; font-weight:600; margin:0 0 6px; }
+.config-page .lifecycle-head p { margin:0; }
+.config-page .lifecycle-body { overflow:auto; min-height:0; padding:18px 22px 0; }
+.config-page .lifecycle-modes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:16px; }
+.config-page .lifecycle-modes .button { white-space:normal; border-radius:6px; font-size:12px; min-height:40px; }
+.config-page .lifecycle-modes .active { background:#eef3ff; border-color:#dae4f7; color:#3156d3; }
+.config-page .lifecycle-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:16px 0; }
+.config-page .lifecycle-stats > div { border:1px solid #e9edf4; border-radius:8px; padding:12px; }
+.config-page .lifecycle-form .field { display:flex; flex-direction:column; gap:6px; margin:14px 0; font-size:12px; }
+.config-page .lifecycle-form .field:has(input[type=checkbox]) { flex-direction:row-reverse; justify-content:flex-end; align-items:start; }
+.config-page .lifecycle-form :is(input,select,textarea) { width:100%; max-width:100%; border-radius:6px; }
+.config-page .lifecycle-form input[type=checkbox] { width:14px; flex-shrink:0; margin-top:3px; }
+.config-page .lifecycle-form textarea { min-height:64px; resize:vertical; }
+.config-page .lifecycle-group { margin:18px 0; }
+.config-page .lifecycle-group h3 { font-size:13px; font-weight:600; margin:0 0 12px; }
+.config-page .lifecycle-item { padding:14px; border:1px solid #e9edf4; border-radius:8px; margin:10px 0; }
+.config-page .lifecycle-actions { display:flex; justify-content:flex-end; gap:10px; position:sticky; bottom:0; padding:16px 0; background:#fff; border-top:1px solid #e9edf4; }
+.config-page .lifecycle-dialog :focus-visible { outline:2px solid #3156d3; outline-offset:2px; }
+@media(max-width:760px){.config-page .lifecycle-head,.config-page .lifecycle-body{padding:14px 16px;}.config-page .lifecycle-stats{grid-template-columns:1fr;}.config-page .lifecycle-modes{gap:4px;}.config-page .lifecycle-head h2{font-size:14px;}.config-page .lifecycle-item{padding:10px;}}
+.config-page .version-scope-panel { background:transparent; border:0; box-shadow:none; overflow:visible; }
+.config-page .version-scope-panel .config-v2-section-head { background:#fff; border:1px solid #e9edf4; border-bottom:0; border-radius:10px 10px 0 0; }
+.config-page .version-scope-panel .lifecycle-table { background:#fff; border:1px solid #e9edf4; border-top:0; border-bottom:0; }
+.config-page .version-scope-panel .lifecycle-table table { table-layout:fixed; }
+.config-page .version-scope-panel .lifecycle-table th { width:20%; }
+.config-page .version-scope-panel .config-v2-section-body > .note { margin:0; padding:16px 18px; background:#fff; border:1px solid #e9edf4; border-top:0; border-radius:0 0 10px 10px; }
+.config-page .version-scope-panel .lifecycle-records { background:#fff; border:1px solid #e9edf4; border-radius:10px; overflow:hidden; }
+.config-page .version-scope-panel .lifecycle-records table { table-layout:fixed; }
+.config-page .version-scope-panel .lifecycle-records th { width:20%; }
+.config-page .version-scope-panel .button.primary { background:#3e5abd; color:#fff; border-color:#344ba7; }
+.config-page .lifecycle-candidates { display:grid; gap:8px; max-height:260px; overflow:auto; margin:12px 0; }
+.config-page .lifecycle-candidate { display:grid; grid-template-columns:1fr auto; text-align:left; gap:6px 12px; padding:12px; background:#fff; border:1px solid #e9edf4; border-radius:8px; color:#344054; font-size:12px; }
+.config-page .lifecycle-candidate.active { background:#eef3ff; border-color:#dae4f7; color:#3156d3; }
+.config-page .lifecycle-candidate .note:last-child { grid-column:1 / -1; }
+@media(max-width:760px){.config-page .lifecycle-candidate{grid-template-columns:1fr;}}
+.config-page .lifecycle-dialog { max-height:min(82dvh,calc(100dvh - 40px)); border-color:#e3e8f1; }
+.config-page .lifecycle-dialog:has(.lifecycle-modes) { height:min(82dvh,calc(100dvh - 40px)); }
+.config-page .lifecycle-head { padding:18px 22px; background:#fafbfd; }
+.config-page .lifecycle-head h2 { font-size:18px; }
+.config-page .lifecycle-body { padding:18px 22px 0; }
+.config-page .lifecycle-modes { gap:22px; border-bottom:1px solid #e9edf4; }
+.config-page .lifecycle-modes .button { margin:0; padding:9px 0 12px; border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; box-shadow:none; color:#687185; font-size:13px; font-weight:400; }
+.config-page .lifecycle-modes .active { color:#3156d3; border-bottom-color:#4c6cda; font-weight:600; background:#eef3ff; }
+.config-page .lifecycle-notice { background:#fff5e6; border:1px solid #f1d49f; border-radius:7px; padding:10px 12px; color:#80551f; font-size:11px; line-height:1.9; margin:12px 0; }
+.config-page .lifecycle-stats { gap:10px; }
+.config-page .lifecycle-stats > div { background:#fafbfd; padding:13px; min-height:82px; }
+.config-page .lifecycle-stats > div > div { font-weight:600; margin-top:6px; }
+.config-page .lifecycle-item { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 10px; padding:12px; }
+.config-page .lifecycle-item > :is(strong,div,p) { grid-column:1 / -1; }
+.config-page .lifecycle-critical { border-color:#e5b598; background:#fffaf6; }
+.config-page .lifecycle-actions .primary { background:#3e5abd; color:#fff; border-color:#344ba7; }
+@media(max-width:760px){.config-page .lifecycle-modes{gap:12px;}.config-page .lifecycle-item{grid-template-columns:1fr;}.config-page .lifecycle-head h2{font-size:18px;}.config-page .lifecycle-actions .button{flex:1;}}
+.config-page .version-scope-panel .table-wrap { border-radius:0; }
+.config-page .version-scope-panel .lifecycle-table { border:1px solid #e9edf4; border-top:0; border-bottom:0; }
+.config-page .version-scope-panel .config-row-actions button { margin:0 8px 0 0; font-weight:400; }
+.config-page .version-scope-panel .config-row-actions button:last-child { margin-right:0; }
+.config-page .version-scope-panel .lifecycle-records td:last-child { line-height:1.7; }
+.config-page .table-wrap[aria-label="完结版本"] td:nth-child(4) .button { margin-left:18px; }
+.config-page .lifecycle-form input[type=checkbox].input { width:14px; min-width:14px; max-width:14px; margin:3px 0 0; }
+/* Final loaded V2 controls: measured sizes and the existing V2 primary gradient. */
+.config-page .lifecycle-head h2 { font-size:17px; }
+.config-page .lifecycle-form .field { font-weight:600; color:#465064; }
+.config-page .lifecycle-form .field:has(input[type=checkbox]) { font-weight:400; }
+.config-page .lifecycle-form :is(input,select,textarea) { border-radius:7px; padding:7px 11px; font-size:12px; font-weight:600; }
+.config-page .lifecycle-form input[type=text],.config-page .lifecycle-form input[type=search] { min-height:34px; }
+.config-page .lifecycle-form :is(select,input[type=date]) { min-height:44px; }
+.config-page .lifecycle-form textarea { min-height:44px; height:52px; }
+.config-page .lifecycle-form textarea.lifecycle-long-reason { min-height:88px; }
+.config-page .lifecycle-form input[type=checkbox].input { width:13px; min-width:13px; max-width:13px; height:13px; padding:0; border-radius:0; }
+.config-page .lifecycle-actions .primary,.config-page .version-scope-panel .button.primary { min-height:34px; border-radius:7px; padding:7px 14px; font-size:12px; font-weight:600; background:linear-gradient(105deg,#4c6cda 0%,#3e5abd 52%,#3145a7 100%); color:#fff; }
+.config-page .lifecycle-dialog { line-height:1.5; }
+.config-page .lifecycle-head h2 { line-height:1.5; }
+.config-page .version-scope-panel :is(th,td) { line-height:1.5; }
+
+/* Keep version actions outside the scrolling form content. */
+.config-page .lifecycle-head { flex-shrink:0; }
+.config-page .lifecycle-body { display:flex; flex:1; overflow:hidden; }
+.config-page .lifecycle-form { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; }
+.config-page .lifecycle-scroll { flex:1; min-height:0; overflow:auto; scrollbar-gutter:stable; }
+.config-page .lifecycle-actions { position:static; flex-shrink:0; margin-top:auto; }
+.config-page .lifecycle-candidates { grid-auto-rows:max-content; align-content:start; }
+.config-page .lifecycle-candidate { min-width:0; height:auto; min-height:max-content; flex-shrink:0; white-space:normal; overflow:visible; }
+.config-page .lifecycle-candidate > * { min-width:0; overflow-wrap:anywhere; }
+/* Sync progress stays separate from transient page messages and survives navigation. */
+.tb-sync-progress { margin:0 24px 16px; padding:14px 16px; border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--ink-2); font-size:12px; }
+.tb-sync-progress-head { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.tb-sync-progress-head strong { margin-right:auto; }
+.tb-sync-progress-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; padding:12px 0; border-top:1px solid var(--line); margin-top:10px; }
+.tb-sync-progress-row > .note,.tb-sync-progress-row > .error-box { flex-basis:100%; margin:0; }
+.tb-sync-progress .sync-complete { color:#36765e; }
+@media(max-width:760px){.tb-sync-progress{margin:0 12px 12px;padding:12px;}.tb-sync-progress-row{align-items:flex-start;}.tb-sync-progress-row>strong{flex-basis:100%;}}

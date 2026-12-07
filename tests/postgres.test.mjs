@@ -21,7 +21,7 @@ test('真实 PostgreSQL：迁移、OAuth、HTTP 权限及并发保护',{skip:!pr
   let server;
   try{
     await t.test('迁移重复运行不重复建表；篡改迁移记录时失败',async()=>{
-      assert.equal(await migrate(pool),14);assert.equal(await migrate(pool),0);
+      assert.equal(await migrate(pool),16);assert.equal(await migrate(pool),0);
       await pool.query("UPDATE schema_migrations SET checksum='invalid'");await assert.rejects(migrate(pool));
       await pool.query('DELETE FROM schema_migrations');
       // Recover only the checksum in this isolated schema, without re-running DDL.
@@ -53,6 +53,10 @@ test('真实 PostgreSQL：迁移、OAuth、HTTP 权限及并发保护',{skip:!pr
       await pool.query('INSERT INTO schema_migrations(name,checksum) VALUES($1,$2)',['013-anomaly-lifecycle.sql',digest(sql13)]);
       const sql14=await readFile(new URL('../migrations/014-discarded-feedback.sql',import.meta.url),'utf8');
       await pool.query('INSERT INTO schema_migrations(name,checksum) VALUES($1,$2)',['014-discarded-feedback.sql',digest(sql14)]);
+      const sql15=await readFile(new URL('../migrations/015-version-lifecycle.sql',import.meta.url),'utf8');
+      await pool.query('INSERT INTO schema_migrations(name,checksum) VALUES($1,$2)',['015-version-lifecycle.sql',digest(sql15)]);
+      const sql16=await readFile(new URL('../migrations/016-tb-sync-progress.sql',import.meta.url),'utf8');
+      await pool.query('INSERT INTO schema_migrations(name,checksum) VALUES($1,$2)',['016-tb-sync-progress.sql',digest(sql16)]);
       assert.equal(await migrate(pool),0);
     });
     const approval={confirmed:true,corpId:'corp-test',reason:'隔离构造数据测试',people:[{displayName:'owner A',unionId:'owner-a',role:'owner'},{displayName:'owner B',unionId:'owner-b',role:'owner'},{displayName:'viewer',unionId:'viewer',role:'viewer'},{displayName:'admin',unionId:'admin',role:'admin'},{displayName:'none',unionId:'none',role:'none'}]};
@@ -88,10 +92,10 @@ test('真实 PostgreSQL：迁移、OAuth、HTTP 权限及并发保护',{skip:!pr
       await assert.rejects(completeLogin(pool,config,failing,failed.state,resolver),{status:400});
     });
     await t.test('HTTP 逐次鉴权：匿名拒绝、查看者不可写、管理员不可授权、来源和 CSRF 校验',async()=>{
-      let failSource=false,sourceCalls=0;
+      let failSource=false,sourceCalls=0,lastBinding;
       const source={candidates:[{projectId:'a'.repeat(24),versionIds:['b'.repeat(24)]}],
         getVersion:async(projectId,versionId)=>({projectId,versionId,projectName:'测试项目',versionName:'受控迭代'}),
-        read:async()=>{sourceCalls++;if(failSource)throw new Error('FAKE_PROVIDER_SECRET');return {items:[{sourceTaskId:'http-task',visibleKey:'1',title:'<script>test</script>',typeName:'任务',status:'待处理'}],binding:{organizationId:'test-org',categoryFieldId:'cf-category',functionFieldId:'cf-function',typeNames:{task:'任务'},statusNames:{todo:'待处理'}}};}};
+        read:async binding=>{lastBinding=binding;sourceCalls++;if(failSource)throw new Error('FAKE_PROVIDER_SECRET');return {items:[{sourceTaskId:'http-task',visibleKey:'1',title:'<script>test</script>',typeName:'任务',status:'待处理'}],binding:{organizationId:'test-org',categoryFieldId:'cf-category',functionFieldId:'cf-function',typeNames:{task:'任务'},statusNames:{todo:'待处理'}}};}};
       server=createApplication(pool,config,{source});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));config.origin='http://127.0.0.1:'+server.address().port;
       const request=async(path,token,method='GET',value,headers={})=>{
         const actor=token?await authenticate(pool,token):null;
@@ -112,7 +116,9 @@ test('真实 PostgreSQL：迁移、OAuth、HTTP 权限及并发保护',{skip:!pr
       assert.equal((await pool.query('SELECT count(*)::int AS n FROM managed_versions')).rows[0].n,1);
       assert.equal((await request(syncPath,view,'POST',{reason:'no permission'})).status,403);assert.equal(sourceCalls,0);
       assert.equal((await request(syncPath,admin,'POST',{reason:'bad csrf'},{'x-csrf-token':'wrong'})).status,403);
-      const synced=await request(syncPath,admin,'POST',{reason:'同步测试'});assert.equal(synced.status,200);assert.equal((await synced.json()).status,'succeeded');
+      const synced=await request(syncPath,admin,'POST',{reason:'同步测试'});assert.equal(synced.status,200);assert.equal((await synced.json()).status,'succeeded');assert.equal(lastBinding.includeActivities,true);
+      assert.equal((await request(syncPath,admin,'POST',{reason:'非法快速同步参数',currentOnly:'yes'})).status,400);
+      const current=await request(syncPath,admin,'POST',{reason:'当前事实刷新测试',currentOnly:true});assert.equal(current.status,200);assert.equal((await current.json()).status,'succeeded');assert.equal(lastBinding.includeActivities,false);
       const tasks=await request('/api/versions/'+version.id+'/tasks',view);assert.equal(tasks.status,200);
       assert.equal((await tasks.json()).total,1);
       const historyPath='/api/versions/'+version.id+'/tasks/http-task/history?kind=observations';
@@ -127,7 +133,7 @@ test('真实 PostgreSQL：迁移、OAuth、HTTP 权限及并发保护',{skip:!pr
       assert.equal((await (await request('/api/versions/'+version.id+'/tasks',view)).json()).total,1);
       assert.equal((await pool.query('SELECT count(*)::int AS n FROM source_bindings')).rows[0].n,1);
       const actions=(await pool.query("SELECT action FROM audit_events WHERE action LIKE 'version.%' ORDER BY id")).rows.map(r=>r.action);
-      assert.deepEqual(actions,['version.enroll','version.sync.succeeded','version.sync.failed']);
+      assert.deepEqual(actions,['version.enroll','version.sync.succeeded','version.sync.succeeded','version.sync.failed']);
 
       for(const token of [view,admin]) assert.equal((await request('/api/access/'+ownerB,token,'PATCH',{role:'none',reason:'test'})).status,403);
       assert.equal((await request('/api/identities/'+persons.viewer,view,'PATCH',{active:false,reason:'test'})).status,403);

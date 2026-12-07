@@ -48,7 +48,7 @@ export function personnelSummary(person,mappings,contexts) {
 
 async function context(client,corpId,versionId,now,includeManagement=true) {
   const people=(await client.query('SELECT p.id,p.display_name,p.position,p.active,i.enabled AS identity_enabled,i.confirmed FROM people p JOIN identity_mappings i ON i.person_id=p.id WHERE i.corp_id=$1 ORDER BY p.display_name,p.id',[corpId])).rows;
-  const versions=(await client.query("SELECT v.id,v.source_project_id,v.display_name,s.last_status,b.unique_id_prefix FROM managed_versions v JOIN source_projects p ON p.id=v.source_project_id JOIN source_sync_states s ON s.managed_version_id=v.id LEFT JOIN source_bindings b ON b.source_project_id=v.source_project_id WHERE v.lifecycle='enrolled' AND p.corp_id=$1 ORDER BY v.enrolled_at,v.id",[corpId])).rows.filter(v=>!versionId||v.id===versionId);
+  const versions=(await client.query("SELECT v.id,v.source_project_id,v.display_name,s.last_status,b.unique_id_prefix FROM managed_versions v JOIN source_projects p ON p.id=v.source_project_id JOIN source_sync_states s ON s.managed_version_id=v.id LEFT JOIN source_bindings b ON b.source_project_id=v.source_project_id WHERE v.lifecycle='enrolled' AND NOT v.resume_pending AND p.corp_id=$1 ORDER BY v.enrolled_at,v.id",[corpId])).rows.filter(v=>!versionId||v.id===versionId);
   if(versionId&&!versions.length)throw new Denied(404,'所选活跃版本不存在');
   const mappings=(await client.query('SELECT e.person_id,e.source_project_id,e.executor_source_id,e.enabled,e.confirmed_at FROM executor_identity_mappings e JOIN identity_mappings i ON i.person_id=e.person_id WHERE i.corp_id=$1',[corpId])).rows;
   // Personnel never renders actual stages; its task drawer reads complete facts on demand.

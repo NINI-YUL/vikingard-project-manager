@@ -6,7 +6,23 @@ import { transaction } from './database.mjs';
 import {validateHistory,persistHistory} from './source-history.mjs';
 import { Denied, requireCurrentRole } from './security.mjs';
 
-const scheduledActor=Symbol('scheduled-sync');
+export const scheduledActor=Symbol('scheduled-sync');
+const sourceStages={'query':'读取来源项目','sprint-query':'读取迭代','sfc-query':'读取任务类型','taskflow-query':'读取工作流','tfs-query':'读取状态定义','customfield-query':'读取字段定义','task-query':'读取工单列表','task-detail':'核对移出工单','task-activity':'读取工单历史动态'};
+function safeDiagnostics(value){
+ if(!value||typeof value!=='object')return undefined;
+ const number=n=>Number.isSafeInteger(n)&&n>=0&&n<=86400000;
+ const result={queries:{}};
+ if(number(value.elapsedMs))result.elapsedMs=value.elapsedMs;
+ for(const action of Object.keys(sourceStages)){const q=value.queries?.[action];if(q&&number(q.count)&&number(q.elapsedMs))result.queries[action]={count:q.count,elapsedMs:q.elapsedMs};}
+ const failure=value.failure;
+ if(failure&&Object.hasOwn(sourceStages,failure.action))result.failure={action:failure.action,kind:['timeout','rate_limited','forbidden','not_found','query_failed'].includes(failure.kind)?failure.kind:'query_failed',...(typeof failure.taskId==='string'&&/^[a-f0-9]{24}$/.test(failure.taskId)?{taskId:failure.taskId}:{})};
+ return result;
+}
+function sourceFailureText(diagnostics){
+ const f=diagnostics?.failure;
+ return f?'来源读取未完成：'+sourceStages[f.action]+'；'+({timeout:'单次查询超过20秒',rate_limited:'来源限流',forbidden:'访问被拒绝',not_found:'来源对象未找到',query_failed:'来源查询失败'}[f.kind])+(f.taskId?'；来源工单 ID '+f.taskId:'')+'。已有事实保留。':'本次同步失败，已有事实保留';
+}
+
 const text = (value, max) => typeof value === 'string' && value.trim() && value.length <= max && !/[\x00-\x1f]/.test(value) ? value.trim() : null;
 const list = value => Array.isArray(value) ? value.filter(item => typeof item === 'string' && item.trim()).map(item => item.trim()) : [];
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
@@ -75,6 +91,13 @@ export async function enrollVersion(pool, input, actorId) {
       ON CONFLICT(teambition_project_id) DO UPDATE SET display_name=EXCLUDED.display_name RETURNING id`,[randomUUID(),corpId,projectId,projectName])).rows[0];
     const previous = (await client.query('SELECT * FROM managed_versions WHERE source_project_id=$1 AND source_version_id=$2',[project.id,versionId])).rows[0];
     if (previous) {
+      if(previous.lifecycle==='removed'){
+        await client.query("UPDATE managed_versions SET lifecycle='enrolled',owner_id=$2,sync_start_at=clock_timestamp(),enrolled_at=clock_timestamp() WHERE id=$1",[previous.id,ownerId]);
+        await client.query('UPDATE managed_versions SET source_metadata=$2,display_name=$3 WHERE id=$1',[previous.id,{startDate:input.startDate??null,dueDate:input.dueDate??null,status:input.status??null,firstConfirmedPlan:{startDate:input.startDate??null,dueDate:input.dueDate??null}},versionName]);
+        await client.query('INSERT INTO tracking_periods(id,managed_version_id,started_at,reason) VALUES($1,$2,clock_timestamp(),$3)',[randomUUID(),previous.id,why]);
+        await audit(client,actorId,'version.reenroll',{versionId:previous.id,ownerId},why);
+        return (await client.query('SELECT * FROM managed_versions WHERE id=$1',[previous.id])).rows[0];
+      }
       if (previous.lifecycle !== 'enrolled') throw new Denied(409,'该版本需要单独恢复纳入');
       if (previous.owner_id !== ownerId) {
         await client.query('UPDATE managed_versions SET owner_id=$2 WHERE id=$1',[previous.id,ownerId]);
@@ -84,13 +107,14 @@ export async function enrollVersion(pool, input, actorId) {
       return {...previous,owner_id:ownerId};
     }
     const version = (await client.query('INSERT INTO managed_versions(id,source_project_id,source_version_id,display_name,owner_id) VALUES($1,$2,$3,$4,$5) RETURNING *',[randomUUID(),project.id,versionId,versionName,ownerId])).rows[0];
+    await client.query('UPDATE managed_versions SET source_metadata=$2 WHERE id=$1',[version.id,{startDate:input.startDate??null,dueDate:input.dueDate??null,status:input.status??null,firstConfirmedPlan:{startDate:input.startDate??null,dueDate:input.dueDate??null}}]);
     await client.query('INSERT INTO tracking_periods(id,managed_version_id,started_at,reason) VALUES($1,$2,$3,$4)',[randomUUID(),version.id,version.sync_start_at,why]);
     await client.query('INSERT INTO source_sync_states(managed_version_id) VALUES($1)',[version.id]);
     await audit(client,actorId,'version.enroll',{versionId:version.id,projectId,sourceVersionId:versionId,ownerId,syncStartAt:version.sync_start_at},why);
     return version;
   });
 }
-async function authorizeSync(client,versionId,actorId,lock=true) {
+export async function authorizeSync(client,versionId,actorId,lock=true) {
   if(actorId!==scheduledActor)return requireCurrentRole(client,actorId,'admin',lock);
   if(lock)await client.query('SELECT id FROM security_state WHERE id=1 FOR UPDATE');
   const owner=await client.query(`SELECT 1 FROM managed_versions v JOIN people p ON p.id=v.owner_id JOIN identity_mappings i ON i.person_id=p.id JOIN source_projects s ON s.id=v.source_project_id WHERE v.id=$1 AND v.lifecycle='enrolled' AND p.active AND i.enabled AND i.confirmed AND i.corp_id=s.corp_id`,[versionId]);
@@ -109,24 +133,27 @@ export async function syncVersion(pool, versionId, readSource, {actorId,reason:w
     const version = (await client.query(`SELECT v.*,p.teambition_project_id AS "projectId",p.corp_id AS "corpId" FROM managed_versions v JOIN source_projects p ON p.id=v.source_project_id WHERE v.id=$1`,[versionId])).rows[0];
     if (!version) throw new Denied(404,'版本不存在');
     if (version.lifecycle !== 'enrolled') throw new Denied(409,'该版本未处于纳入状态');
+    if(!includeActivities&&version.resume_pending)throw new Denied(409,'该版本等待恢复同步，请先在版本范围完成完整同步');
     const knownIds=(await client.query('SELECT source_task_id FROM work_items WHERE managed_version_id=$1',[versionId])).rows.map(row=>row.source_task_id);
     // Source reads can outlast the polling interval; completion and retry clocks must not use transaction now().
     const runId=randomUUID();
-    const startedAt = new Date(); let snapshot,items,errorCode;
+    const startedAt = new Date(); let snapshot,items,errorCode,diagnostics;
     try { snapshot = await readSource({projectId:version.projectId,sourceVersionId:version.source_version_id,corpId:version.corpId,knownTaskIds:knownIds,includeActivities}); }
-    catch { errorCode = 'SOURCE_READ_FAILED'; }
+    catch(error) { errorCode = 'SOURCE_READ_FAILED';diagnostics=safeDiagnostics(error.sourceDiagnostics); }
+    if(!errorCode)diagnostics=safeDiagnostics(snapshot?.sourceDiagnostics);
     if(!errorCode&&!includeActivities){snapshot={...snapshot};delete snapshot.activities;}
     if (!errorCode) { try { items = validateSnapshot(snapshot);validateHistory(snapshot,items,knownIds); } catch { errorCode = 'SOURCE_STRUCTURE_INVALID'; } }
     // Recheck under the same security lock as revocation before committing any source facts.
     await authorizeSync(client,versionId,actorId);
     if (errorCode) {
-      await client.query("INSERT INTO source_sync_runs(id,managed_version_id,started_at,finished_at,status,error_code,error_detail) VALUES($1,$2,$3,clock_timestamp(),'failed',$4,$5)",[runId,versionId,startedAt,errorCode,'本次同步失败，已有事实保留']);
-      await client.query("UPDATE source_sync_states SET last_attempt_at=$2,last_status='failed',last_error_code=$3,last_error_detail=$4 WHERE managed_version_id=$1",[versionId,startedAt,errorCode,'本次同步失败，已有事实保留']);
+      await client.query("INSERT INTO source_sync_runs(id,managed_version_id,started_at,finished_at,status,error_code,error_detail) VALUES($1,$2,$3,clock_timestamp(),'failed',$4,$5)",[runId,versionId,startedAt,errorCode,sourceFailureText(diagnostics)]);
+      await client.query("UPDATE source_sync_states SET last_attempt_at=$2,last_status='failed',last_error_code=$3,last_error_detail=$4 WHERE managed_version_id=$1",[versionId,startedAt,errorCode,sourceFailureText(diagnostics)]);
       if(includeActivities)await client.query("UPDATE source_sync_states SET next_due_at=clock_timestamp()+LEAST($2,60*power(2,LEAST(failure_count,8)))::integer * interval '1 second',failure_count=failure_count+1 WHERE managed_version_id=$1",[versionId,intervalSeconds]);
       await revalidateFeedback(client);
-      await audit(client,actorId,'version.sync.failed',{versionId,errorCode},why);
-      return {status:'failed',errorCode,importedCount:0};
+      await audit(client,actorId,'version.sync.failed',{versionId,errorCode,includeActivities,diagnostics},why);
+      return {status:'failed',errorCode,importedCount:0,...(diagnostics?.failure?{errorDetail:sourceFailureText(diagnostics)}:{})};
     }
+    if(snapshot.versionMetadata)await client.query("UPDATE managed_versions SET source_metadata=source_metadata || $2::jsonb WHERE id=$1",[versionId,snapshot.versionMetadata]);
     if (snapshot.binding) {
       const b = snapshot.binding;
       await client.query(`UPDATE source_projects SET config_version=config_version+1 WHERE id=$1 AND EXISTS (SELECT 1 FROM source_bindings WHERE source_project_id=$1 AND (organization_id,category_field_id,function_field_id,type_names,status_names,function_options) IS DISTINCT FROM ($2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb))`,[version.source_project_id,b.organizationId,b.categoryFieldId,b.functionFieldId,b.typeNames,b.statusNames,JSON.stringify(b.functionOptions ?? [])]);
@@ -142,10 +169,11 @@ export async function syncVersion(pool, versionId, readSource, {actorId,reason:w
     await client.query("INSERT INTO source_sync_runs(id,managed_version_id,started_at,finished_at,status,imported_count) VALUES($1,$2,$3,clock_timestamp(),'succeeded',$4)",[runId,versionId,startedAt,items.length]);
     await client.query("UPDATE source_sync_states SET last_attempt_at=$2,last_success_at=clock_timestamp(),last_status='succeeded',last_error_code=NULL,last_error_detail=NULL WHERE managed_version_id=$1",[versionId,startedAt]);
     if(includeActivities)await client.query("UPDATE source_sync_states SET cursor=$2,failure_count=0,next_due_at=clock_timestamp()+$3::integer * interval '1 second' WHERE managed_version_id=$1",[versionId,runId,intervalSeconds]);
+    await client.query('UPDATE managed_versions SET resume_pending=false WHERE id=$1',[versionId]);
     const result = {status:'succeeded',importedCount:items.length,issueCount:items.filter(i=>i.structureIssues.length).length,...(snapshot.reconciliations?.length?{reconciledCount:snapshot.reconciliations.length}:{})};
     await revalidateFeedback(client);
     if(includeActivities)await refreshActualTimeCorrections(client,versionId);
-    await audit(client,actorId,'version.sync.succeeded',{versionId,...result,includeActivities},why);
+    await audit(client,actorId,'version.sync.succeeded',{versionId,...result,includeActivities,diagnostics},why);
     return result;
   });
 }

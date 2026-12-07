@@ -179,6 +179,17 @@ test('P06 PostgreSQL formal ingestion, revisions, eligibility, atomic failure, r
       }finally{await browser.close();}
     }
   });
+  await t.test('inactive versions freeze existing records and skip new submissions; explicit discard still deletes',async()=>{
+    const original=raw('freeze-existing',40,baseTime+14000);await ingest([original]);
+    const record=(await pool.query('SELECT id,latest_revision_id FROM feedback_records WHERE source_record_id=$1',[original.id])).rows[0];
+    await pool.query("UPDATE managed_versions SET lifecycle='ended' WHERE id=$1",[version.id]);
+    await transaction(pool,c=>persistFeedback(c,sourceRow,[{...original,fields:{...original.fields,'当前进度百分比':0.9}},raw('freeze-new',80,baseTime+14500)]));
+    assert.equal((await pool.query('SELECT latest_revision_id FROM feedback_records WHERE id=$1',[record.id])).rows[0].latest_revision_id,record.latest_revision_id);
+    assert.equal((await pool.query("SELECT 1 FROM feedback_records WHERE source_record_id='freeze-new'")).rowCount,0);
+    await transaction(pool,c=>persistFeedback(c,sourceRow,[{...original,fields:{...original.fields,'废弃':'已废弃'}}]));
+    assert.equal((await pool.query('SELECT 1 FROM feedback_records WHERE id=$1',[record.id])).rowCount,0);
+    await pool.query("UPDATE managed_versions SET lifecycle='enrolled' WHERE id=$1",[version.id]);
+  });
   await t.test('discarded feedback is not retained; discarding current selects older valid feedback or unknown',async()=>{
     const older=raw('discard-older',20,baseTime+10000),latest=raw('discard-latest',80,baseTime+11000);
     const unused=raw('discard-never-stored',90,baseTime+12000,{'废弃':{name:'已废弃'}});

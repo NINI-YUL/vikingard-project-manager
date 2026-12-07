@@ -1,0 +1,44 @@
+{
+  "ok": true,
+  "measuredAt": "2026-12-04T08:34:24.106Z",
+  "seconds": "80.3",
+  "items": 1179,
+  "reconciliations": 17,
+  "diagnostics": {
+    "queries": {
+      "query": {
+        "count": 1,
+        "elapsedMs": 2198
+      },
+      "sprint-query": {
+        "count": 5,
+        "elapsedMs": 13891
+      },
+      "sfc-query": {
+        "count": 1,
+        "elapsedMs": 3487
+      },
+      "taskflow-query": {
+        "count": 1,
+        "elapsedMs": 3998
+      },
+      "tfs-query": {
+        "count": 5,
+        "elapsedMs": 15995
+      },
+      "customfield-query": {
+        "count": 1,
+        "elapsedMs": 3086
+      },
+      "task-query": {
+        "count": 12,
+        "elapsedMs": 44900
+      },
+      "task-detail": {
+        "count": 17,
+        "elapsedMs": 50856
+      }
+    },
+    "elapsedMs": 80252
+  }
+}

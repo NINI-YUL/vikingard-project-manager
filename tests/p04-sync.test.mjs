@@ -83,7 +83,36 @@ test('P04 persistent checkpoints, histories, retry, restart pickup and owner gat
    assert(run.finished_at>=readCompleted);assert(run.finished_at>=run.started_at);
    if(!failRead)assert(checkpoint.last_success_at>=readCompleted);
   }
+  await pool.query('UPDATE managed_versions SET resume_pending=true WHERE id=$1',[id]);
+  await assert.rejects(syncVersion(pool,id,async()=>{throw Error('must not read');},{...options,includeActivities:false}),{status:409});
+  await pool.query('UPDATE managed_versions SET resume_pending=false WHERE id=$1',[id]);
+  const previousState=await state(),historyBefore=await counts();
+  const historyStatus=(await pool.query('SELECT history_status FROM work_items WHERE id=$1',[itemId])).rows[0].history_status;
+  title='快速刷新后的标题';
+  await syncVersion(pool,id,async binding=>{assert.equal(binding.includeActivities,false);return snapshot();},{...options,includeActivities:false});
+  assert.equal((await pool.query('SELECT title FROM work_items WHERE id=$1',[itemId])).rows[0].title,title);
+  assert.equal((await counts()).activities,historyBefore.activities);
+  assert.equal((await pool.query('SELECT history_status FROM work_items WHERE id=$1',[itemId])).rows[0].history_status,historyStatus);
+  assert.equal((await state()).cursor,previousState.cursor);assert.equal((await state()).next_due_at.toISOString(),previousState.next_due_at.toISOString());
+  const failure=await syncVersion(pool,id,async()=>{const e=new Error('FAKE_SECRET');e.sourceDiagnostics={elapsedMs:20001,queries:{'task-query':{count:1,elapsedMs:20001},FAKE_SECRET:{count:1,elapsedMs:1}},failure:{action:'task-query',kind:'timeout',taskId:'FAKE_SECRET'},secret:'FAKE_SECRET'};throw e;},{...options,includeActivities:false});
+  assert.match(failure.errorDetail,/工单列表.*超过20秒/);
+  const safeRun=(await pool.query('SELECT error_detail FROM source_sync_runs WHERE managed_version_id=$1 ORDER BY started_at DESC LIMIT 1',[id])).rows[0];
+  const safeAudit=(await pool.query("SELECT after_value FROM audit_events WHERE action='version.sync.failed' ORDER BY id DESC LIMIT 1")).rows[0];
+  assert.ok(!JSON.stringify({failure,safeRun,safeAudit}).includes('FAKE_SECRET'));
+  assert.equal((await state()).cursor,previousState.cursor);assert.equal((await state()).next_due_at.toISOString(),previousState.next_due_at.toISOString());
   await pool.query('UPDATE managed_versions SET owner_id=NULL WHERE id=$1',[id]);await pool.query("UPDATE source_sync_states SET next_due_at=now()-interval '1 second' WHERE managed_version_id=$1",[id]);
   assert.deepEqual(await createPoller(pool,source,opts).runOnce(),[]);assert.equal(calls,1);
  }finally{await pool.end();assert.match(schema,/^p04_[a-f0-9]{16}$/);await setup.query('DROP SCHEMA '+schema+' CASCADE');await setup.end();}
+});
+test('missing task reads use at most four workers and share destination lookup',async()=>{
+ const target='5'.repeat(24),known=Array.from({length:9},(_,i)=>(i+100).toString(16).padStart(24,'0'));let active=0,peak=0,targetReads=0;
+ const source=createTeambitionSource(config,query({'task-detail':async args=>{active++;peak=Math.max(peak,active);await new Promise(resolve=>setTimeout(resolve,2));active--;return {result:[{id:args[args.indexOf('--task-id')+1],projectId:project,sprintId:target}]};},'sprint-query':async args=>{const selected=args.at(-1);if(selected===target)targetReads++;return {result:[{id:selected,projectId:project,name:'迭代'}]};}}));
+ const data=await source.read({projectId:project,sourceVersionId:version,knownTaskIds:known,includeActivities:false});
+ assert.equal(peak,4);assert.equal(targetReads,1);assert.deepEqual(data.reconciliations.map(r=>r.sourceTaskId),known);assert.ok(data.reconciliations.every(r=>r.presence==='out_of_scope'&&r.scopeTarget.versionName==='迭代'));
+});
+test('failed history batch stops new requests and drains requests already in flight',async()=>{
+ let started=0,finished=0;
+ const tasks=Array.from({length:20},(_,i)=>({id:(i+100).toString(16).padStart(24,'0'),projectId:project,sprintId:version,isArchived:false,sfcId:type,tfsId:status,content:'测试',customfields:[]}));
+ const source=createTeambitionSource(config,query({'task-query':async()=>({result:tasks}),'task-activity':async()=>{const index=++started;await new Promise(resolve=>setTimeout(resolve,index===1?0:5));finished++;if(index===1)throw Error('failure');return {result:[]};}}));
+ await assert.rejects(source.read({projectId:project,sourceVersionId:version}));assert.equal(started,6);assert.equal(finished,started);
 });

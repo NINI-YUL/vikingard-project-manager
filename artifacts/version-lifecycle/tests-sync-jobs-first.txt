@@ -1,0 +1,16 @@
+✔ P04 missing task reconciliation distinguishes explicit evidence without inferring deletion (7.0275ms)
+✔ scope reconciliation preserves destination and missing fields never prove removal (2.8576ms)
+✔ P04 partial activity pagination cannot produce a successful snapshot (0.7328ms)
+✔ P04 persistent checkpoints, histories, retry, restart pickup and owner gating (2486.383ms)
+✔ missing task reads use at most four workers and share destination lookup (26.83ms)
+✔ failed history batch stops new requests and drains requests already in flight (15.094ms)
+✔ closure validates exact lists, evidence, real date and dispositions (2.9837ms)
+✔ PostgreSQL lifecycle: removal, stop/resume, closure, archive, permissions and concurrent sync (2947.9587ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3201.3901

@@ -9,7 +9,7 @@ const output = process.env.VIKINGPM_BROWSER_OUTPUT || fs.mkdtempSync(path.join(r
 fs.mkdirSync(output, { recursive: true });
 const versionIds = ['11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222'];
 const versions = versionIds.map((id, index) => ({
-  id, displayName: '浏览器测试版本 ' + (index + 1), ownerName: '测试负责人', ownerConfirmed: true,
+  id,lifecycle:'enrolled',hasManagementData:true, displayName: '浏览器测试版本 ' + (index + 1), ownerName: '测试负责人', ownerConfirmed: true,
   projectName: '隔离测试项目', uniqueIdPrefix: 'Viking', syncStatus: 'succeeded', lastSuccessAt: '2026-11-23T02:00:00Z', syncStartAt: '2026-11-20T02:00:00Z'
 }));
 
@@ -120,9 +120,10 @@ const calendarFixture = {
       let data;
       if (url.pathname === '/api/me') data = { id: 'test', displayName: '测试用户', role: 'viewer' };
       else if (url.pathname === '/api/versions') data = versions;
+      else if(url.pathname==='/api/version-lifecycle')data={closures:[],events:[]};
       else if (url.pathname === '/api/anomalies') data = anomalyFixture(url.searchParams.get('version'));
       else if (url.pathname === '/api/anomalies/audit') data = { items: [{ id:'audit-1', occurredAt:'2026-11-23T02:00:00Z', action:'management.calendar', object:'隔离验证', actor:'管理员', result:'已记录' }], types:[], nextOffset:null };
-      else if (url.pathname === '/api/status') data = { pollingEnabled: false, actualTimeEditing: true, actualTimeBatch: true };
+      else if (url.pathname === '/api/status') data = { versionLifecycle:true,currentFactsSync:true,pollingEnabled: false, actualTimeEditing: true, actualTimeBatch: true };
       else if (url.pathname === '/api/management') data = {
         revision: 1, functions: ['UI界面', 'UI图标', '客户端'], semantics: { not_started: '未开始', developing: '开发中' },
         markers: ['development_start'], defaults: { foundation: ['UI界面', '客户端'], detail: ['UI图标'], schedules: [{ day: 2, time: '10:00' }], concurrency: 3 },
@@ -641,14 +642,14 @@ const calendarFixture = {
     assert.equal(await page.getByRole('button', { name: '预览修改', exact: true }).count(), 0);
     assert.equal(await page.locator('.actual-time-dialog textarea').count(), 0);
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
-    await page.route('**/api/status', route => route.fulfill({ json: { pollingEnabled: false } }));
+    await page.route('**/api/status', route => route.fulfill({ json: { versionLifecycle:true,currentFactsSync:true,pollingEnabled: false } }));
     await page.reload(); await page.locator('.requirement-timeline-row').first().click();
     assert.equal(await page.getByRole('button', { name: '查看实际时间记录', exact: true }).isDisabled(), true);
     assert.match(await page.getByRole('dialog', { name: '任务详情', exact: true }).innerText(), /实际时间修正尚未启用/); await page.keyboard.press('Escape');
     await page.route('**/api/status', route => { expectedHttpFailures.set(route.request().url(), 401); return route.fulfill({ status: 401, json: { error: '登录已过期' } }); });
     await page.reload(); await page.locator('#login-view').waitFor({ state: 'visible' });
     assert.equal(await page.locator('#app').isVisible(), false);
-    await page.route('**/api/status', route => route.fulfill({ json: { pollingEnabled: false, actualTimeEditing: true, actualTimeBatch: true } }));
+    await page.route('**/api/status', route => route.fulfill({ json: { versionLifecycle:true,currentFactsSync:true,pollingEnabled: false, actualTimeEditing: true, actualTimeBatch: true } }));
     await page.reload(); await page.locator('.requirement-timeline-row').first().waitFor();
 
 
@@ -856,7 +857,8 @@ const calendarFixture = {
     await page.route('**/api/versions/*/sync', async route => {
       assert.equal(route.request().method(), 'POST');
       assert.equal(route.request().headers()['x-csrf-token'], 'fake-csrf');
-      assert.equal(route.request().postDataJSON().reason, '顶部按钮手动获取最新 TB 工单状态');
+      assert.ok(['顶部按钮手动获取最新 TB 工单状态','首次纳入后获取当前工单结构与状态'].includes(route.request().postDataJSON().reason));
+      if(route.request().postDataJSON().reason==='顶部按钮手动获取最新 TB 工单状态')assert.equal(route.request().postDataJSON().currentOnly,true);
       syncCalls.push(new URL(route.request().url()).pathname.split('/').at(-2));
       const id=new URL(route.request().url()).pathname.split('/').at(-2);
       if(syncMode==='busy' || syncMode==='conflict') {
@@ -921,7 +923,7 @@ const calendarFixture = {
     await page.getByRole('button', { name: '获取最新TB', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('#tb-sync').disabled);
     assert.deepEqual(syncCalls, versionIds);
-    assert.match(await page.locator('#message').innerText(), /2\/2 个版本同步成功/);
+    assert.match(await page.locator('#message').innerText(), /2\/2 个版本同步成功/);assert.match(await page.locator('#message').innerText(),/本次未重读历史/);
     await page.selectOption('#version-select', versionIds[0]);
     await page.getByRole('button', { name: '获取最新TB', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('#tb-sync').disabled);
@@ -967,7 +969,7 @@ const calendarFixture = {
     assert.equal(feedbackCalls.length,beforeMissing);
     assert.match(await page.locator('#message').innerText(), /未配置可用反馈来源/);
     feedbackMode = 'success';
-    for (const width of [375,768,1440]) {
+    for (const width of [375,390,768,1100,1440]) {
       await page.setViewportSize({width,height:1000});
       for (const hash of ['#/action','#/versions/'+versionIds[0],'#/requirements?version='+versionIds[0]+'&requirement=requirement-root']) {
         await page.goto(origin+hash); await page.locator(hash.startsWith('#/action')?'.action-grid':hash.startsWith('#/versions')?'.version-workspace':'.requirement-overview').waitFor();
@@ -977,6 +979,16 @@ const calendarFixture = {
         const buttons=await page.locator('#source-sync-controls').evaluate(element=>[...element.querySelectorAll('button')].map(button=>({top:button.getBoundingClientRect().top,left:button.getBoundingClientRect().left,right:button.getBoundingClientRect().right})));
         assert.ok(Math.abs(buttons[0].top-buttons[1].top)<1,width+'px refresh buttons stay on the same row');
         assert.ok(buttons[0].right<=buttons[1].left,width+'px refresh buttons do not overlap');
+        if(hash.startsWith('#/requirements')&&[1100,1440].includes(width)){
+          const layout=await page.evaluate(()=>{
+            const bounds=selector=>document.querySelector(selector).getBoundingClientRect();
+            const version=bounds('#version-select'),requirement=bounds('.requirement-picker select'),sync=bounds('#tb-sync');
+            return {sameRow:Math.abs(version.top-sync.top)<3&&Math.abs(requirement.top-sync.top)<3,ordered:requirement.left>=version.right&&sync.left>=requirement.right,overflow:document.documentElement.scrollWidth>innerWidth};
+          });
+          assert.deepEqual(layout,{sameRow:true,ordered:true,overflow:false},width+'px filters precede sync buttons on one row');
+          await page.screenshot({path:path.join(root,'artifacts/version-lifecycle/tb-sync-toolbar-'+width+'.png'),fullPage:true});
+
+        }
       }
       await page.screenshot({path:path.join(output,'p09-feedback-toolbar-'+width+'.png'),fullPage:true});
     }
@@ -984,13 +996,13 @@ const calendarFixture = {
     await page.getByRole('link', { name: '配置库', exact: true }).click();
     await page.locator('.config-layout').waitFor();
     assert.equal(await page.locator('.version-scope-panel').count(), 1);
-    assert.equal(await page.locator('.version-scope-table').count(), 1);
-    assert.match(await page.locator('.version-scope-panel').innerText(), /已纳入/);
-    assert.equal(await page.locator('.version-scope-table .status.ok').count(), 2);
+    assert.equal(await page.locator('.lifecycle-table table').count(), 1);
+    assert.match(await page.locator('.version-scope-panel').innerText(), /活跃/);
+    assert.equal(await page.locator('.lifecycle-table .pill.green').count(), 2);
     for (const width of [1440, 768, 375]) {
       await page.setViewportSize({ width, height: 900 });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, width + 'px version scope has no page overflow');
-      assert.equal(await page.locator('.version-scope-table-wrap').evaluate(element => element.scrollWidth >= element.clientWidth), true, width + 'px version scope table keeps bounded scroll');
+      assert.equal(await page.locator('.lifecycle-table').evaluate(element => element.scrollWidth >= element.clientWidth), true, width + 'px version scope table keeps bounded scroll');
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole('button', { name: '工作日历', exact: true }).click();
@@ -1066,6 +1078,7 @@ const calendarFixture = {
       { projectId: 'project-a', versionId: 'candidate-a', projectName: '测试项目', versionName: '候选甲' },
       { projectId: 'project-b', versionId: 'candidate-b', projectName: '测试项目', versionName: '候选乙' }
     ] }));
+    await page.route('**/api/versions/enrollment-preview',route=>route.fulfill({json:{itemCount:34,coreRequirementCount:3,issues:[],readAt:'2026-12-02T02:00:00Z'}}));
     await page.route('**/api/version-people', route => route.fulfill({ json: [{ id: 'owner-a', displayName: '负责人甲' }, { id: 'owner-b', displayName: '负责人乙' }] }));
     await page.route('**/api/versions', async route => {
       if (route.request().method() !== 'POST') return route.fallback();
@@ -1075,16 +1088,16 @@ const calendarFixture = {
     await page.getByRole('button', { name: '版本范围', exact: true }).click();
     await page.getByRole('button', { name: '选择版本', exact: true }).click();
     const enrollment = page.getByRole('dialog', { name: '选择版本', exact: true });
-    await enrollment.getByLabel('Teambition 版本', { exact: true }).waitFor();
-    assert.equal(await enrollment.getByLabel('Teambition 版本', { exact: true }).inputValue(), '');
-    assert.equal(await enrollment.getByLabel('版本负责人', { exact: true }).inputValue(), '');
+    await enrollment.getByRole('searchbox',{name:'搜索 Teambition 版本'}).waitFor();
+    assert.equal(await enrollment.getByRole('button',{name:'确认启用',exact:true}).isDisabled(),true);
     await enrollment.getByRole('button', { name: '取消', exact: true }).click();
     assert.equal(enrollCalls.length, 0);
     await page.getByRole('button', { name: '选择版本', exact: true }).click();
-    await enrollment.getByLabel('Teambition 版本', { exact: true }).selectOption('candidate-b');
+    await enrollment.getByRole('button',{name:'候选乙',exact:false}).click();
     await enrollment.getByLabel('版本负责人', { exact: true }).selectOption('owner-b');
     await enrollment.getByLabel('核对依据与纳入原因', { exact: true }).fill('隔离验证明确选择');
-    await enrollment.getByRole('button', { name: '核对来源并确认', exact: true }).click();
+    await enrollment.getByRole('checkbox',{name:'已核对版本身份、负责人、管理范围与规则'}).check();
+    await enrollment.getByRole('button', { name: '确认启用', exact: true }).click();
     await enrollment.waitFor({ state: 'hidden' });
     assert.deepEqual(enrollCalls, [{ projectId: 'project-b', versionId: 'candidate-b', ownerId: 'owner-b', reason: '隔离验证明确选择' }]);
     const useSpace = async value => {
@@ -1344,6 +1357,54 @@ const calendarFixture = {
     await page.reload();
     await page.getByRole('region', { name: '异常工单明细', exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: '删除', exact: true }).count(), 0, 'viewer has no deletion entry');
+    // Durable synchronization progress is independent of navigation and transient page messages.
+    await page.setViewportSize({width:1440,height:1000});
+    let progressJobs=[],progressPosts=0,retryPosts=0;
+    await page.route('**/api/status',r=>r.fulfill({json:{versionLifecycle:true,currentFactsSync:true,syncProgress:true,actualTimeBatch:true}}));
+    await page.route('**/api/me',r=>r.fulfill({json:{id:'owner',displayName:'管理员',role:'owner',csrf:'fake-csrf'}}));
+    await page.route('**/api/tb-sync',async r=>{if(r.request().method()==='POST'){progressPosts++;assert.equal(r.request().headers()['x-csrf-token'],'fake-csrf');progressJobs=[{id:'job-progress',managed_version_id:versionIds[0],versionName:'进度测试版本',current_status:'running',status:'current',requested_at:new Date().toISOString(),total:0,completed:0,failed:0,running:0}];return r.fulfill({status:202,json:{jobIds:['job-progress']}});}return r.fulfill({json:{jobs:progressJobs}});});
+    await page.route('**/api/tb-sync/*/retry',r=>{retryPosts++;progressJobs[0]={...progressJobs[0],status:'history',failed:0,running:1,error_detail:null};return r.fulfill({status:202,json:{jobId:'job-progress'}});});
+    await page.goto(origin+'/?scenario=config-owner#/action');await page.locator('.action-grid').waitFor();
+    await page.getByRole('button',{name:'获取最新TB',exact:true}).click();
+    const progress=page.getByRole('region',{name:'TB同步进度',exact:true});await progress.waitFor();
+    assert.equal(progressPosts,1);assert.match(await progress.innerText(),/当前工单数据：正在获取/);assert.doesNotMatch(await progress.innerText(),/获取完成/);
+    await page.locator('.action-grid').evaluate(element=>element.dataset.progressPreserved='true');
+    progressJobs[0]={...progressJobs[0],current_status:'completed',status:'history',total:2,completed:1,running:1};await progress.getByRole('button',{name:'刷新进度',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.tb-sync-progress').textContent.includes('1 / 2'));
+    assert.equal(await page.locator('.action-grid').getAttribute('data-progress-preserved'),'true','partial progress must not rebuild page content');
+    const expandedHeight=await progress.evaluate(element=>element.getBoundingClientRect().height);
+    await progress.getByRole('button',{name:'收起',exact:true}).focus();await page.keyboard.press('Enter');
+    assert.equal(await progress.getByRole('button',{name:'展开',exact:true}).getAttribute('aria-expanded'),'false');
+    assert.equal(await progress.locator('.tb-sync-progress-details').isVisible(),false);
+    assert.ok(await progress.evaluate(element=>element.getBoundingClientRect().height)<expandedHeight,'collapsed panel takes less space');
+    progressJobs[0]={...progressJobs[0],completed:2,running:0};
+    await progress.getByRole('button',{name:'刷新进度',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('.tb-sync-progress-details').textContent.includes('2 / 2'));
+    assert.equal(await progress.locator('.tb-sync-progress-details').isVisible(),false,'polling preserves collapse');
+    assert.equal(await page.locator('.action-grid').getAttribute('data-progress-preserved'),'true','collapsed polling leaves page intact');
+    await progress.getByRole('button',{name:'展开',exact:true}).focus();await page.keyboard.press('Enter');
+    assert.equal(await progress.getByRole('button',{name:'收起',exact:true}).getAttribute('aria-expanded'),'true');
+    assert.equal(await progress.locator('.tb-sync-progress-details').isVisible(),true);
+    assert.match(await progress.innerText(),/2 \/ 2/);
+    progressJobs[0]={...progressJobs[0],completed:1,running:1};
+    await progress.getByRole('button',{name:'刷新进度',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('.tb-sync-progress-details').textContent.includes('1 / 2'));
+
+    await page.reload();await page.getByRole('region',{name:'TB同步进度',exact:true}).waitFor();assert.match(await progress.innerText(),/1 \/ 2/);assert.equal(progressPosts,1,'reload resumes progress without creating another job');await page.screenshot({path:path.join(root,'artifacts/version-lifecycle/tb-sync-progress-1440.png'),fullPage:true});assert.doesNotMatch(await progress.innerText(),/已用 -/);await page.setViewportSize({width:1100,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:path.join(root,'artifacts/version-lifecycle/tb-sync-progress-1100.png'),fullPage:true});
+    await page.locator('.action-grid').evaluate(element=>element.dataset.progressPreserved='true');
+    progressJobs[0]={...progressJobs[0],status:'failed',failed:1,running:0,error_detail:'部分工单历史未完成'};await progress.getByRole('button',{name:'刷新进度',exact:true}).click();await progress.getByRole('button',{name:'重试失败项',exact:true}).click();assert.equal(retryPosts,1);
+    assert.equal(await page.locator('.action-grid').getAttribute('data-progress-preserved'),'true','failure and retry must not rebuild page content');
+    progressJobs.push({...progressJobs[0],id:'job-other',managed_version_id:versionIds[1],versionName:'另一版本',status:'history',completed:1,running:1});
+    progressJobs[0]={...progressJobs[0],status:'completed',completed:2,failed:0,running:0,finished_at:new Date().toISOString()};await progress.getByRole('button',{name:'刷新进度',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.tb-sync-progress').textContent.includes('获取完成'));assert.equal(await page.locator('.action-grid').getAttribute('data-progress-preserved'),'true','one completed version must not refresh while another is syncing');
+    progressJobs[1]={...progressJobs[1],status:'completed',completed:2,running:0,finished_at:new Date().toISOString()};
+    await progress.getByRole('button',{name:'刷新进度',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('当前工单数据和历史动态均已同步'));
+    assert.match(await page.locator('#message').innerText(),/当前工单数据和历史动态均已同步/);
+    await page.waitForFunction(()=>document.querySelector('.action-grid')&&!document.querySelector('.action-grid').dataset.progressPreserved);
+    await progress.getByRole('button',{name:'刷新进度',exact:true}).click();
+    await page.locator('.action-grid').evaluate(element=>element.dataset.progressPreserved='true');
+    await progress.getByRole('button',{name:'刷新进度',exact:true}).click();
+    assert.equal(await page.locator('.action-grid').getAttribute('data-progress-preserved'),'true','unchanged completed progress must not refresh page again');
+    await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.screenshot({path:path.join(root,'artifacts/version-lifecycle/tb-sync-progress-390.png'),fullPage:true});
     assert.deepEqual(errors, []);
     for (const message of consoleErrors) {
       const expectedStatus = expectedHttpFailures.get(message.url);
