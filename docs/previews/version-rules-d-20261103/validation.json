@@ -1,0 +1,14 @@
+{
+  "statesCompared": 9,
+  "contentAndControlProperties": "identical to current v2",
+  "widths": [
+    1600,
+    1100,
+    390
+  ],
+  "ruleSave": true,
+  "calendarSave": true,
+  "specialDateDescriptionAndEditVisible": true,
+  "errors": [],
+  "sourceV2sha256": "bf0209182b0cdaaed5ef4e01e0c71cf7d41fa50e9dd455553760f10c67f72515"
+}

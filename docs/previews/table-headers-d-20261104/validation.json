@@ -1,0 +1,48 @@
+{
+  "oldRisk": {
+    "background": "rgb(246, 247, 249)",
+    "color": "rgb(104, 113, 128)",
+    "size": "10px",
+    "weight": "500",
+    "lineHeight": "15px",
+    "padding": "9px 8px",
+    "border": "1px solid rgb(231, 234, 240)"
+  },
+  "oldAudit": {
+    "background": "rgb(246, 247, 249)",
+    "color": "rgb(104, 113, 128)",
+    "size": "10px",
+    "weight": "500",
+    "lineHeight": "15px",
+    "padding": "9px 8px",
+    "border": "1px solid rgb(231, 234, 240)"
+  },
+  "risk": {
+    "background": "rgb(247, 249, 252)",
+    "color": "rgb(104, 113, 133)",
+    "size": "10px",
+    "weight": "500",
+    "lineHeight": "18px",
+    "padding": "9px 8px",
+    "border": "1px solid rgb(233, 237, 244)"
+  },
+  "audit": {
+    "background": "rgb(247, 249, 252)",
+    "color": "rgb(104, 113, 133)",
+    "size": "10px",
+    "weight": "500",
+    "lineHeight": "18px",
+    "padding": "9px 8px",
+    "border": "1px solid rgb(233, 237, 244)"
+  },
+  "reference": {
+    "background": "rgb(247, 249, 252)",
+    "color": "rgb(104, 113, 133)",
+    "size": "10px",
+    "weight": "500",
+    "lineHeight": "18px",
+    "padding": "9px 8px",
+    "border": "1px solid rgb(233, 237, 244)"
+  },
+  "errors": []
+}

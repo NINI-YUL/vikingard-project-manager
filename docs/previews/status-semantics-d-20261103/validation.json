@@ -1,0 +1,12 @@
+{
+  "comparedStates": 8,
+  "mappingTableAndButtons": "identical to current v2",
+  "saveFailureRetryAndRevalidation": true,
+  "onlyEX101Removed": true,
+  "widths": [
+    1600,
+    1100,
+    390
+  ],
+  "errors": []
+}

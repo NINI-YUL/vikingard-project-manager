@@ -1,6 +1,6 @@
 {
   "savedDate": "2026-11-01",
-  "updatedDate": "2026-11-02",
+  "updatedDate": "2026-11-04",
   "source": "docs/previews/action-center-data-20261031",
   "updates": [
     {
@@ -17,6 +17,35 @@
       "date": "2026-11-02",
       "source": "docs/previews/action-center-revision-20261102",
       "scope": "Confirmed personnel D styling and five action-center changes"
+    },
+    {
+      "date": "2026-11-02",
+      "source": "docs/previews/config-aligned-d-20261102",
+      "scope": "Confirmed latest-v1 configuration functionality and D style, rule inheritance, per-page saving, status mapping/recovery, PM recipients and work-item actual-time correction; local only, no commit or push"
+    },
+    {
+      "date": "2026-11-02",
+      "source": "docs/previews/participation-d-20261102; docs/previews/history-d-20261102",
+      "scope": "Confirmed final participation annual pastel palette and original monthly palette; history three-level D styling and iframe height fix; retain synchronized configuration functionality"
+    },
+    {
+      "date": "2026-11-04",
+      "source": "version-rules-d-20261103; status-semantics-d-20261103; people-notices-d-20261104",
+      "scope": "User-confirmed final configuration styling, rule/editor concise copy and feedback, recovery grouping, people/notices; no preview auto-routing"
+    },
+    {
+      "date": "2026-11-04",
+      "scope": "Remove decorative 1/2/3 prefixes from Action Center risk, overdue and upcoming section headings; counts and functions retained"
+    },
+    {
+      "date": "2026-11-04",
+      "source": "action-data-audit-20261104",
+      "scope": "Confirmed AC-08 summary and EX-01/EX-02 shared issues, deduplicated work-item counts, details, filters and status-recovery audit; retain formal default/navigation; local sync only"
+    },
+    {
+      "date": "2026-11-04",
+      "source": "docs/previews/table-headers-d-20261104",
+      "scope": "Confirmed D-style risk and anomaly/audit table headers; separate risk borders and desktop width fix preserving mobile scroll"
     }
   ],
   "files": [
@@ -50,7 +79,7 @@
     },
     {
       "file": "index.html",
-      "sha256": "4c5e3cfceba06e533553cd177377557babeeec44355d3cadee2b705dcd662dfa"
+      "sha256": "7ec4e842081280c7a7e4a2490a48f341a41344b174a267007515fd99c41df624"
     },
     {
       "file": "layout.css",
@@ -82,7 +111,7 @@
     },
     {
       "file": "README.md",
-      "sha256": "eab3e33cb7b5fbb177c331528494dd233800b68d11e13c6ea4bbc61862d3f15a"
+      "sha256": "fbc657efb2c91cce720244b413ac02d44d7df693af464d77b4965e1051e61f23"
     },
     {
       "file": "refined.css",
@@ -90,7 +119,7 @@
     },
     {
       "file": "requirements.css",
-      "sha256": "ec767e730f74c1e02cd2500a2a2455a84d4e00b528b3e485a5420cc34a6b6a25"
+      "sha256": "1815acce31f0a1de4b8a114ab132cc3139c2f23009083db28d1c975b20cec2f7"
     },
     {
       "file": "requirements.js",
@@ -151,6 +180,98 @@
     {
       "file": "assets/jakarta-700.ttf",
       "sha256": "32971ad7976930539a11c79ce91ce84092df7f25c5be716b594601842f10a7ae"
+    },
+    {
+      "file": "config.css",
+      "sha256": "0ba0e6e040b7f594c4d5da8596413ac3e9c4484cf0dd61f1a00b96fd1bbd9d74"
+    },
+    {
+      "file": "config.js",
+      "sha256": "e2d8c5aeda2c4a4c2dc576567a0ee4db23acd2f810b8f153c3f60d8f7ad33c50"
+    },
+    {
+      "file": "aligned.css",
+      "sha256": "cad0d67e45d420ccd4037cc8e3fea751d1e030ebbd4c902151bfdd2bfd939252"
+    },
+    {
+      "file": "rules-config-prototype.test.mjs",
+      "sha256": "b8a5122ba09d6a1113188e405c0c5d4c2a7dc1e045edc22cf87b6667d8a82865"
+    },
+    {
+      "file": "status-mapping-prototype.test.mjs",
+      "sha256": "7aac9dc9cba1f4860d98e653559a8b9f39b194c6ee6876143cea6dcdb8c2a868"
+    },
+    {
+      "file": "workitem-time-prototype.test.mjs",
+      "sha256": "dce62e19abfa673665ba3106822f2c074888d9d09c6b1541fc5939ca12b92850"
+    },
+    {
+      "file": "verify-config.cjs",
+      "sha256": "67f70d8cc1bf1e7f38b198020436e155ac065ffd61b2dba45ddfa508ca9b0f1c"
+    },
+    {
+      "file": "verify-participation-history.cjs",
+      "sha256": "a7084b944a71103968583d950b08e95cfd74a25aba9859c6a86e3b489d8c0004"
+    },
+    {
+      "file": "version-rules.css",
+      "sha256": "97044b5a49e1e47709454291d037ff871085ea5b5cac28508f57f764f0f085d8"
+    },
+    {
+      "file": "version-rules.js",
+      "sha256": "82f0e0299204ce857858902cd11fd9600dca6d8c8039753ad95cc0805e297ab3"
+    },
+    {
+      "file": "rules-editor.css",
+      "sha256": "ca4715ec18b45810331f8585f13a0b47b6d768bb848f093f9ef791e692ad852f"
+    },
+    {
+      "file": "rules-editor.js",
+      "sha256": "25b8593f1af6c75e026e6a4023780ee3386c19b967cebb3c358fd35da46ebc42"
+    },
+    {
+      "file": "status.css",
+      "sha256": "4b19636b910d33af2b5f5197f6e256fb40c7a07ee7322d7de50af1fb8330d18a"
+    },
+    {
+      "file": "status.js",
+      "sha256": "e3f7aafe987dfb46722e5b55e034a6c2ed455808ead09602c551ec0d14c3c4b9"
+    },
+    {
+      "file": "people-notices.css",
+      "sha256": "746561efabf38badfc989f299e7da428a27d8e32b6d28528025f37fafa068efe"
+    },
+    {
+      "file": "people-notices.js",
+      "sha256": "d2f875f07076d35e5a296ead37ffe455cf99bd2864797b475dea4ef8f92021ff"
+    },
+    {
+      "file": "verify-rules-editor.cjs",
+      "sha256": "ae8da8f926af851a7b42f96e5121ae6148329450a5e50a753adf863a43b091c3"
+    },
+    {
+      "file": "verify-rules-feedback.cjs",
+      "sha256": "06c9868d50bae7eba693e4f73fe607df2d750f15ea5b0cbe03a9ee846b7dffe5"
+    },
+    {
+      "file": "verify-config-style.cjs",
+      "sha256": "3b5dbcba6efa172a68c4b867b7cbac5cd1392847d9fc689e137d79f76c8db5bb"
+    },
+    {
+      "file": "action-data-audit.css",
+      "sha256": "c3012d6ad2313841db2748a04d45b1cf510bc501c84e90ef29318617b8f33e42"
+    },
+    {
+      "file": "action-data-audit.js",
+      "sha256": "3763ac6cc9f6801564487dc36760e47310def7fbd23b046d6879d457ce505073"
+    },
+    {
+      "file": "verify-action-data-audit.cjs",
+      "sha256": "3edcffc19e7d7dd50b1a5ef51985041428d14d77e3278574299d9311468045a4"
+    },
+    {
+      "file": "table-headers.css",
+      "sha256": "153c1600e931a0bdc511e0dcc946316eed7c623781b1e7eaa6331cd1dbccc3a8"
     }
   ]
 }
