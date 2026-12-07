@@ -1,0 +1,17 @@
+{
+  "personProfilesCompared": 5,
+  "originalRowsAndControls": true,
+  "searchAndFilters": true,
+  "mappingReviewRequired": true,
+  "reasonRequired": true,
+  "saveAndAudit": true,
+  "lastOwnerProtection": true,
+  "deleteAndAudit": true,
+  "noticeRowsUnchanged": true,
+  "widths": [
+    1600,
+    1100,
+    390
+  ],
+  "errors": []
+}

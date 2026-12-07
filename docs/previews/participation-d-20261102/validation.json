@@ -1,0 +1,12 @@
+{
+  "comparisonCases": 24,
+  "compared": "complete content text, stage classes, inline geometry and titles",
+  "controls": "year/month tabs, year, function, include all, month buttons, URL, empty state",
+  "widths": [
+    1440,
+    1100,
+    390
+  ],
+  "pageErrors": [],
+  "totalV2sha256": "4c5e3cfceba06e533553cd177377557babeeec44355d3cadee2b705dcd662dfa"
+}

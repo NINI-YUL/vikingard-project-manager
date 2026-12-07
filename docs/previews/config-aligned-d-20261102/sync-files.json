@@ -1,0 +1,16 @@
+[
+  "docs/prototypes/total-prototype-v2/index.html",
+  "docs/prototypes/total-prototype-v2/README.md",
+  "docs/prototypes/total-prototype-v2/saved-manifest.json",
+  "docs/prototypes/total-prototype-v2/config.css",
+  "docs/prototypes/total-prototype-v2/config.js",
+  "docs/prototypes/total-prototype-v2/aligned.css",
+  "docs/prototypes/total-prototype-v2/rules-config-prototype.test.mjs",
+  "docs/prototypes/total-prototype-v2/status-mapping-prototype.test.mjs",
+  "docs/prototypes/total-prototype-v2/workitem-time-prototype.test.mjs",
+  "docs/prototypes/total-prototype-v2/verify-config.cjs",
+  "docs/prototypes/total-prototype-v2/verify-participation-history.cjs",
+  "docs/product/total-prototype-v2-baseline.md",
+  "docs/product/config-dashboard-prototype-baseline.md",
+  "docs/product/config-dashboard-prototype-decision.md"
+]

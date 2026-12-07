@@ -1,0 +1,28 @@
+{
+  "v1ConfigurationStates": 9,
+  "preservedV2Pages": [
+    {
+      "page": "dashboard"
+    },
+    {
+      "page": "versions"
+    },
+    {
+      "page": "detail",
+      "detailType": "requirement"
+    },
+    {
+      "page": "detail",
+      "detailType": "person"
+    }
+  ],
+  "ruleSave": true,
+  "mappingRecoveryFailureRetry": true,
+  "actualTimeSave": true,
+  "widths": [
+    1600,
+    1100,
+    390
+  ],
+  "errors": []
+}

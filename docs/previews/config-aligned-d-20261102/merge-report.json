@@ -1,0 +1,76 @@
+{
+  "applied": [
+    120,
+    505,
+    514,
+    519,
+    534,
+    589,
+    606,
+    630,
+    634,
+    640,
+    646,
+    649,
+    739,
+    745,
+    758,
+    772,
+    774,
+    784,
+    789,
+    791,
+    842,
+    860
+  ],
+  "resolved": [
+    {
+      "line": 384,
+      "resolution": "Inserted using unique named function or closing head anchor"
+    },
+    {
+      "line": 738,
+      "resolution": "Inserted using unique named function or closing head anchor"
+    },
+    {
+      "line": 744,
+      "resolution": "Inserted using unique named function or closing head anchor"
+    },
+    {
+      "line": 786,
+      "resolution": "Inserted using unique named function or closing head anchor"
+    }
+  ],
+  "sourceV1": {
+    "path": "C:/Users/Administrator/.codex/worktrees/c624/project-manager/docs/prototypes/总原型v1.html",
+    "sha256": "9fa786b4afad816c9d03bed40e2a9b322eb0ca6101132c3518aac9a98302c6be"
+  },
+  "sourceV2": {
+    "path": "docs/prototypes/total-prototype-v2/index.html",
+    "sha256": "4c5e3cfceba06e533553cd177377557babeeec44355d3cadee2b705dcd662dfa"
+  },
+  "preservedAssets": [
+    "action-revision.css",
+    "confirmation.css",
+    "confirmation.js",
+    "data.css",
+    "data.js",
+    "errors.css",
+    "errors.js",
+    "layout.css",
+    "light.css",
+    "light.js",
+    "overdue.css",
+    "overdue.js",
+    "personnel.css",
+    "personnel.js",
+    "refined.css",
+    "requirements.css",
+    "requirements.js",
+    "sample.css",
+    "spacing.css",
+    "spacing.js",
+    "versions.css",
+    "versions.js"
+  ]
+}

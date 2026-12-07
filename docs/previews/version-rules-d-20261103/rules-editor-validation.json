@@ -1,0 +1,15 @@
+{
+  "requiredReason": true,
+  "addRemoveTimes": true,
+  "cancelAndDiscard": true,
+  "reasonPreservedAcrossRedraw": true,
+  "perFieldInheritanceReset": true,
+  "restoreAll": true,
+  "lowerScopeThresholdReadonly": true,
+  "widths": [
+    1440,
+    1100,
+    390
+  ],
+  "errors": []
+}

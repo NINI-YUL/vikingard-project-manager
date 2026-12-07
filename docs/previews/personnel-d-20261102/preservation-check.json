@@ -1,0 +1,82 @@
+[
+  {
+    "file": "confirmation.css",
+    "sha256": "0692aea6778c97364e07883425aac924e739d5b05e3a3bd8552ef0c3754d4118"
+  },
+  {
+    "file": "confirmation.js",
+    "sha256": "fadf9ee931ce24c6c4f08fed29833a6ff97f4430e3faf55531d92de2885d809f"
+  },
+  {
+    "file": "data.css",
+    "sha256": "c5ba584a2d8fbe25cceaad5ef660dd3edd6b50d5056eb9a70df684044dbd2916"
+  },
+  {
+    "file": "data.js",
+    "sha256": "f29bf3d2a906a76c64fc245aac07e2b2361837a4d7469f46e82d38d06b11c9c8"
+  },
+  {
+    "file": "errors.css",
+    "sha256": "cfabe2ea2175fe0973851a62e4861ddb5ff3a106d41fe76a5bbac2e1426d4b67"
+  },
+  {
+    "file": "errors.js",
+    "sha256": "cbf3d1f5ea6e2f574fbccf37e179313b3a51e93a42e9bf0ffba79551d53874ef"
+  },
+  {
+    "file": "index.html",
+    "sha256": "bd78b6e31f2bf65d80afd2e4b923bc5f275a6cc41dc87b31de65b3b008679028"
+  },
+  {
+    "file": "layout.css",
+    "sha256": "3cfe20520226a19dff91fdfe8f64dde8f447b7d1a3a3ace9cd53e5f37f6854ab"
+  },
+  {
+    "file": "light.css",
+    "sha256": "4ee034ed6a6f142742e04471d07e3c3234f7b995ca6c5d1ca3f7defd0ce55df3"
+  },
+  {
+    "file": "light.js",
+    "sha256": "1873ab2ede2292412d522dbf75e27fac6ecec2f28240da591c0454f4cc6f8e54"
+  },
+  {
+    "file": "overdue.css",
+    "sha256": "674942984dce5ae9f7056092fd568ac25784d924dea1449b5a89599352497e1d"
+  },
+  {
+    "file": "overdue.js",
+    "sha256": "e149f21d12d1a4a5fcc59aa6157c1f2e58373e47e7b6649d762790b6da4cd040"
+  },
+  {
+    "file": "refined.css",
+    "sha256": "9035b1c317a25941c1d848e8817a50c0dbe907270654b2152ae0d48d0a5f1a6d"
+  },
+  {
+    "file": "requirements.css",
+    "sha256": "ec767e730f74c1e02cd2500a2a2455a84d4e00b528b3e485a5420cc34a6b6a25"
+  },
+  {
+    "file": "requirements.js",
+    "sha256": "8e1b296921acf64b0be5e0caf05315686ddb011969098d19662e6f9d399679de"
+  },
+  {
+    "file": "sample.css",
+    "sha256": "eb0df13efa8a276494e4517f2c2dcdc14acff1e93196c97e198e85336034d7d9"
+  },
+  {
+    "file": "spacing.css",
+    "sha256": "cfa77d953110764562df137829a28071e3fa6e203c516cae1e0e5c1e40661803"
+  },
+  {
+    "file": "spacing.js",
+    "sha256": "4a373e72b51a19ef3650b8aa901b596d5c110fa5361022ed5067724ee1fe8ed3"
+  },
+  {
+    "file": "versions.css",
+    "sha256": "5422948d89d6e076515584118c7d8e1e9dcfe34e8a8af0142a9d7dc24006faab"
+  },
+  {
+    "file": "versions.js",
+    "sha256": "439bd3c393e7868a57a29e29dceb54d744de64406c2b5ce2f52eface8348d6ae"
+  }
+]
