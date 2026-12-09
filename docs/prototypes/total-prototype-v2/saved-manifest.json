@@ -1,6 +1,6 @@
 {
   "savedDate": "2026-11-01",
-  "updatedDate": "2026-11-04",
+  "updatedDate": "2026-12-09",
   "source": "docs/previews/action-center-data-20261031",
   "updates": [
     {
@@ -46,6 +46,11 @@
       "date": "2026-11-04",
       "source": "docs/previews/table-headers-d-20261104",
       "scope": "Confirmed D-style risk and anomaly/audit table headers; separate risk borders and desktop width fix preserving mobile scroll"
+    },
+    {
+      "date": "2026-12-09",
+      "source": "docs/previews/tb-sync-compact-20261209",
+      "scope": "Confirmed header toggle and fully hidden collapsed synchronization panel; demo only"
     }
   ],
   "files": [
@@ -79,7 +84,7 @@
     },
     {
       "file": "index.html",
-      "sha256": "7ec4e842081280c7a7e4a2490a48f341a41344b174a267007515fd99c41df624"
+      "sha256": "70669a16b776bd88e63939aece61c4a2060aaad2537ddc2e373657b153f1dfca"
     },
     {
       "file": "layout.css",
@@ -272,6 +277,14 @@
     {
       "file": "table-headers.css",
       "sha256": "1b9331d42d46830326f8c31e29dcc50bcff02bc44aec3afa2731bc6470f47729"
+    },
+    {
+      "file": "sync-compact.css",
+      "sha256": "072543a2a1522011af896fc36b143cf5170b172058bab8edb64a65229188537e"
+    },
+    {
+      "file": "sync-compact.js",
+      "sha256": "f2e406e54d8f7a95cefc35510d378b2ed2eac13cfd88a0ba0558a1f81d50119d"
     }
   ]
 }
