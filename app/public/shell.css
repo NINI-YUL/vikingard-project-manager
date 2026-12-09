@@ -1281,3 +1281,14 @@ body.v2-page {
 .tb-sync-progress-row > .note,.tb-sync-progress-row > .error-box { flex-basis:100%; margin:0; }
 .tb-sync-progress .sync-complete { color:#36765e; }
 @media(max-width:760px){.tb-sync-progress{margin:0 12px 12px;padding:12px;}.tb-sync-progress-row{align-items:flex-start;}.tb-sync-progress-row>strong{flex-basis:100%;}}
+
+/* Keep the progress disclosure below its source action, without a collapsed panel row. */
+.tb-sync-controls { min-width:100px; display:flex; flex-direction:column; align-items:stretch; gap:4px; }
+.tb-sync-controls > .sync-button { margin-left:0; }
+.source-sync-controls:has(.tb-sync-controls) { align-items:flex-start; }
+.toolbar:has(.tb-sync-controls) { align-items:flex-start; }
+.tb-sync-toggle { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:24px; padding:2px 0; border:0; border-radius:var(--radius-control); background:transparent; color:var(--ink-3); font:inherit; font-size:11px; white-space:nowrap; cursor:pointer; }
+.tb-sync-toggle::after { content:''; width:5px; height:5px; border-right:1px solid currentColor; border-bottom:1px solid currentColor; transform:translateY(-2px) rotate(45deg); }
+.tb-sync-toggle[aria-expanded="true"]::after { transform:translateY(1px) rotate(225deg); }
+.tb-sync-toggle:hover { color:var(--primary); background:var(--primary-soft); }
+.tb-sync-toggle:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
