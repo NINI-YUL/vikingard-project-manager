@@ -1,6 +1,6 @@
 {
   "savedDate": "2026-11-01",
-  "updatedDate": "2026-12-09",
+  "updatedDate": "2026-12-10",
   "source": "docs/previews/action-center-data-20261031",
   "updates": [
     {
@@ -51,6 +51,11 @@
       "date": "2026-12-09",
       "source": "docs/previews/tb-sync-compact-20261209",
       "scope": "Confirmed header toggle and fully hidden collapsed synchronization panel; demo only"
+    },
+    {
+      "date": "2026-12-10",
+      "source": "docs/previews/history-workitems-20261210",
+      "scope": "Confirmed compact acceptance/defect totals in evidence header; direct requirement children only in six-column details; demo hierarchy fixtures, timeline and metrics retained"
     }
   ],
   "files": [
@@ -84,7 +89,7 @@
     },
     {
       "file": "index.html",
-      "sha256": "70669a16b776bd88e63939aece61c4a2060aaad2537ddc2e373657b153f1dfca"
+      "sha256": "c45001a9293d08f215b0f42e1930ddcccd0515399cb451c6ad99408f5e6e04f7"
     },
     {
       "file": "layout.css",
@@ -216,7 +221,7 @@
     },
     {
       "file": "verify-participation-history.cjs",
-      "sha256": "57075b5edecd8f895ff82671cead12471f04178f6456c65f42eeab1e105f38eb"
+      "sha256": "d758134eeb05fe3ba45a9106e244bf404dca81328d18db5158cb571b5125c94a"
     },
     {
       "file": "version-rules.css",
@@ -285,6 +290,10 @@
     {
       "file": "sync-compact.js",
       "sha256": "f2e406e54d8f7a95cefc35510d378b2ed2eac13cfd88a0ba0558a1f81d50119d"
+    },
+    {
+      "file": "verify-history-workitems.cjs",
+      "sha256": "242fb456d5e4902be4f86d106ffbf9a7b7e78f71de90261c302d32889c1968e9"
     }
   ]
 }
