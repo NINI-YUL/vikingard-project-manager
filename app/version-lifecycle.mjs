@@ -1,3 +1,4 @@
+import {frozenHistoryProofs,loadFrozenStatusEvents} from './history-evidence.mjs';
 import {managementResultsFromClient} from './management.mjs';
 import {validateSnapshot} from './version-source.mjs';
 import {randomUUID} from 'node:crypto';
@@ -75,7 +76,21 @@ export async function prepareResume(pool,actor,id,readSource){
   const {evidence,...preview}=current;return {...preview,restoreToken,currentSnapshot:{count:snapshot.items.length,issues:validateSnapshot(snapshot).filter(i=>i.structureIssues.length).map(i=>({id:i.sourceTaskId,title:i.title,issues:i.structureIssues})),readAt:new Date().toISOString()}};
  });
 }
-export async function lifecycleRecords(pool,actor){return transaction(pool,async client=>{await requireCurrentRole(client,actor.id,'viewer');return {closures:(await client.query(`SELECT c.managed_version_id,c.outcome,to_char(c.actual_release_day,'YYYY-MM-DD') AS actual_release_day,c.archive_selected,c.closed_at,c.closed_by,jsonb_build_object('legacy',c.evidence->'legacy','risks',c.evidence->'risks','anomalies',c.evidence->'anomalies','critical',c.evidence->'critical','reason',c.evidence->'reason','cutoff',c.evidence->'cutoff','riskDisposition',c.evidence->'riskDisposition','legacyDisposition',c.evidence->'legacyDisposition') AS evidence,v.display_name FROM version_closures c JOIN managed_versions v ON v.id=c.managed_version_id ORDER BY c.closed_at DESC`)).rows,events:(await client.query(`SELECT e.id,e.managed_version_id,e.action,e.actor_id,e.occurred_at,e.reason,e.before_state,e.after_state,e.details-'reviewedSnapshot' AS details,v.display_name FROM version_lifecycle_events e JOIN managed_versions v ON v.id=e.managed_version_id WHERE e.action IN ('stop','resume') ORDER BY e.occurred_at DESC`)).rows};});}
+export async function lifecycleRecords(pool,actor,{corpId=null,search='',releaseFrom='',releaseTo='',page=1,pageSize=20}={}){
+ if(typeof search!=='string'||search.length>200||typeof releaseFrom!=='string'||typeof releaseTo!=='string'||releaseFrom&&!validDay(releaseFrom)||releaseTo&&!validDay(releaseTo)||releaseFrom&&releaseTo&&releaseFrom>releaseTo)fail('请核对搜索内容及实际上线日期范围');
+ page=typeof page==='string'&&/^[1-9]\d*$/.test(page)?Number(page):page;pageSize=typeof pageSize==='string'&&/^[1-9]\d*$/.test(pageSize)?Number(pageSize):pageSize;
+ if(!Number.isSafeInteger(page)||page<1||page>1000000||![20,50].includes(pageSize))fail('分页参数不合法；每页仅支持20或50条');
+ return transaction(pool,async client=>{
+  await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+  await requireCurrentRole(client,actor.id,'viewer',false);
+  const values=[corpId,search.trim(),releaseFrom||null,releaseTo||null];
+  const scope=`FROM version_closures c JOIN managed_versions v ON v.id=c.managed_version_id JOIN source_projects p ON p.id=v.source_project_id WHERE ($1::text IS NULL OR p.corp_id=$1) AND ($2::text='' OR strpos(lower(v.display_name),lower($2))>0 OR strpos(lower(p.display_name),lower($2))>0) AND ($3::date IS NULL OR c.actual_release_day >= $3::date) AND ($4::date IS NULL OR c.actual_release_day <= $4::date)`;
+  const total=(await client.query('SELECT count(*)::int AS total '+scope,values)).rows[0].total,totalPages=Math.max(1,Math.ceil(total/pageSize));page=Math.min(page,totalPages);
+  const closures=(await client.query(`SELECT c.managed_version_id,c.outcome,to_char(c.actual_release_day,'YYYY-MM-DD') AS actual_release_day,c.archive_selected,c.closed_at,c.closed_by,jsonb_build_object('legacy',c.evidence->'legacy','risks',c.evidence->'risks','anomalies',c.evidence->'anomalies','critical',c.evidence->'critical','reason',c.evidence->'reason','cutoff',c.evidence->'cutoff','riskDisposition',c.evidence->'riskDisposition','legacyDisposition',c.evidence->'legacyDisposition') AS evidence,v.display_name,p.display_name AS project_name `+scope+' ORDER BY c.closed_at DESC,c.managed_version_id DESC LIMIT $5 OFFSET $6',[...values,pageSize,(page-1)*pageSize])).rows;
+  const events=(await client.query(`SELECT e.id,e.managed_version_id,e.action,e.actor_id,e.occurred_at,e.reason,e.before_state,e.after_state,e.details-'reviewedSnapshot' AS details,v.display_name FROM version_lifecycle_events e JOIN managed_versions v ON v.id=e.managed_version_id JOIN source_projects p ON p.id=v.source_project_id WHERE e.action IN ('stop','resume') AND ($1::text IS NULL OR p.corp_id=$1) ORDER BY e.occurred_at DESC`,[corpId])).rows;
+  return {closures,events,pagination:{page,pageSize,total,totalPages}};
+ });
+}
 export async function changeLifecycle(pool,actor,id,input){return transaction(pool,async client=>{
  await requireCurrentRole(client,actor.id,'admin');
  if(!uuid(id))fail('版本标识不合法');
@@ -102,7 +117,13 @@ export async function changeLifecycle(pool,actor,id,input){return transaction(po
   const mappings=(await client.query('SELECT * FROM status_mappings WHERE source_project_id=$1',[v.source_project_id])).rows;
   const exemptions=(await client.query('SELECT e.* FROM function_exemptions e JOIN work_items w ON w.id=e.requirement_id WHERE w.managed_version_id=$1',[id])).rows;
   const actualCorrections=(await client.query('SELECT * FROM actual_time_corrections WHERE managed_version_id=$1',[id])).rows;
-  details={...input,cutoff:action==='release'?input.actualDate+'T23:59:59.999+08:00':null,calendar:{days:[...calendarDays.values()],standardIntervals:standardWorkIntervals,capturedAt:new Date().toISOString(),historicalStatus:'按已记录配置变更还原'},snapshot:{...preview.evidence,baselines,mappings,exemptions,actualCorrections}};
+  const statusEvents=await loadFrozenStatusEvents(client,v.source_project_id,preview.evidence.items,new Date().toISOString());
+  const historyCoverage=(await client.query("SELECT i.work_item_id,i.status,i.updated_at AS completed_at,j.status AS job_status,j.current_status,j.requested_at AS read_started_at,(i.expected_stamp=COALESCE(w.source_updated_at::text,'')||':'||COALESCE(w.source_status_id,'')||':'||w.source_presence) AS matches FROM tb_sync_items i JOIN tb_sync_jobs j ON j.id=i.job_id JOIN work_items w ON w.id=i.work_item_id WHERE j.id=(SELECT id FROM tb_sync_jobs WHERE managed_version_id=$1 ORDER BY requested_at DESC,id DESC LIMIT 1)",[id])).rows;
+  const historyProofs=frozenHistoryProofs(preview.evidence.items,new Date().toISOString()).map(proof=>{const read=historyCoverage.find(row=>row.work_item_id===proof.work_item_id);return {...proof,valid:proof.valid&&(!historyCoverage.length||Boolean(read?.status==='completed'&&read.current_status==='completed'&&read.matches&&read.job_status!=='cancelled'))};});
+  const lifecycleChanges=(await client.query('SELECT id,action,reason,occurred_at,before_state,after_state FROM version_lifecycle_events WHERE managed_version_id=$1 ORDER BY occurred_at,id',[id])).rows;
+  const correctionHistory=(await client.query("SELECT before_value,after_value,reason,occurred_at FROM audit_events WHERE action='actual_time.save' AND after_value->>'itemId' IN (SELECT id::text FROM work_items WHERE managed_version_id=$1) ORDER BY occurred_at,id",[id])).rows;
+  const binding=(await client.query('SELECT status_names FROM source_bindings WHERE source_project_id=$1',[v.source_project_id])).rows[0];
+  details={...input,historySchema:2,cutoff:action==='release'?input.actualDate+'T23:59:59.999+08:00':null,calendar:{days:[...calendarDays.values()],standardIntervals:standardWorkIntervals,capturedAt:new Date().toISOString(),historicalStatus:'按已记录配置变更还原'},snapshot:{...preview.evidence,baselines,mappings,exemptions,actualCorrections,statusEvents,historyProofs,historyCoverage,lifecycleChanges,correctionHistory,statusNames:binding?.status_names??{}}};
   delete details.token;delete details.restoreToken;
   if(action==='release')for(const name of ['legacy','risks','critical','anomalies'])details[name]=input[name].map(entry=>({...entry,title:preview[name].find(item=>item.id===entry.id).title}));
   await client.query('INSERT INTO version_closures(managed_version_id,outcome,actual_release_day,archive_selected,closed_by,evidence) VALUES($1,$2,$3,$4,$5,$6)',[id,action,action==='release'?input.actualDate:null,action==='release'&&input.archive,actor.id,details]);
