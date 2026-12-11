@@ -1,3 +1,4 @@
+import { renderHistoryPage } from './history-ui.js';
 import { positions as POSITION_NAMES } from '../position-catalog.mjs';
 import { setupManagement } from './management-ui.js';
 import { functions as FUNCTION_NAMES } from '../function-catalog.mjs';
@@ -209,7 +210,8 @@ function timelineStatusText(item) {
   return status + '·' + feedback.progressPercent + '%·' + feedback.situation + '（' + formatRiskDateTime(feedback.submittedAt) + '）';
 }
 
-export function timelineActualText(actual) {
+export function timelineActualText(actual, {historical = false} = {}) {
+  if (historical) return '实：' + (actual.start ? timelineShortDay(actual.start) : '未知') + ' - ' + (actual.end ? timelineShortDay(actual.end) : '未知') + ' · ' + (actual.workingDays === null || actual.workingDays === undefined ? '不可计算' : actual.workingDays + '个工作日');
   if(actual.state==='history_pending')return '实：历史待同步';
   if(actual.state==='history_failed')return '实：历史同步未完成，请重试';
   if (actual.state === 'not_started') return '实：未开始';
@@ -595,7 +597,7 @@ export function parseHash(raw = '') {
   if (parts[0] === 'anomalies') return { ...base, name: 'anomalies', kind: query.get('kind') || '', from: query.get('from') || '', to: query.get('to') || '' };
   if (parts[0] === 'participation') return { ...base, name: 'participation' };
   if (parts[0] === 'config') return { ...base, name: 'config' };
-  if (parts[0] === 'history') return { ...base, name: 'history' };
+  if (parts[0] === 'history') return { ...base, name: 'history', versionId: parts[1] || null, requirementId: parts[2] || null, year: query.get('year') || '', sort: query.get('sort') || 'release-desc' };
   return { ...base, name: 'notFound' };
 }
 
@@ -674,10 +676,11 @@ async function route() {
   $('requirement-switcher').hidden = true;
   clearMessage();
   if (!location.hash) history.replaceState(null, '', '#/action');
+  document.body.classList.toggle('history-route', current.name === 'history');
   document.body.classList.toggle('version-page', ['versions', 'versionDetail'].includes(current.name));
   document.body.classList.toggle('requirement-page', current.name === 'requirements');
   document.body.classList.toggle('personnel-page', current.name === 'people');
-  document.body.classList.toggle('v2-page', ['versions', 'versionDetail', 'requirements', 'config', 'people', 'anomalies'].includes(current.name));
+  document.body.classList.toggle('v2-page', ['versions', 'versionDetail', 'requirements', 'config', 'people', 'anomalies', 'history'].includes(current.name));
   document.body.classList.toggle('config-page', current.name === 'config');
   setNav(current);
   syncVersionSelect(current);
@@ -693,19 +696,21 @@ async function route() {
     content.replaceChildren(errorCard(error.message ?? '页面读取失败', () => route()));
   }
   if (!state.actor || revision !== state.routeRevision) return;
-  if (content !== view) view.replaceChildren(...content.childNodes);
+  if (content !== view) { view.replaceChildren(...content.childNodes); view.restoreHistoryState = content.restoreHistoryState; }
   const requirementPicker = view.querySelector('.requirement-picker');
   if (requirementPicker) {
     $('requirement-switcher').append(requirementPicker);
     $('requirement-switcher').hidden = false;
   }
   view.focus({ preventScroll: true });
-  window.scrollTo({ top: 0, behavior: 'auto' });
+  if (current.name === 'history') view.restoreHistoryState?.();
+  else window.scrollTo({ top: 0, behavior: 'auto' });
   state.versionTaskContext = content.versionTaskContext ?? null;
   if (state.versionTaskContext?.current.taskId) openVersionTaskDrawer(state.versionTaskContext);
 }
 
 async function renderRoute(current, view, revision) {
+  if (current.name === 'history') return renderHistory(view, current);
   const versions = await loadVersions();
   if (revision !== state.routeRevision) return;
   populateVersionSelect(versions);
@@ -719,7 +724,7 @@ async function renderRoute(current, view, revision) {
   if (current.name === 'anomalies') return renderAnomalies(current, view);
   if (current.name === 'participation') return renderParticipation(view);
   if (current.name === 'config') return renderConfig(view, current);
-  if (current.name === 'history') return renderHistory(view);
+  if (current.name === 'history') return renderHistory(view, current);
   setTitle('页面不存在', '请从左侧导航重新选择');
   view.replaceChildren(errorCard('该地址没有对应页面，可能来自旧链接。', () => navigate('#/action')));
 }
@@ -1587,6 +1592,137 @@ async function openActualTimeEditor(version, fact, onSaved) {
   form.addEventListener('submit', event => { event.preventDefault(); }); await load();
 }
 
+export function renderWorkTimeline(timelineItems, management, {requirement = {}, onOpen, rangeItems = timelineItems, historical = false, cutoff = null, plannedCompletion = null, actualCompletion = null} = {}) {
+  const todayKey = dayKey(cutoff ?? new Date());
+  const actualSpans = new Map(timelineItems.map(item => [item.id, historical ? (item.actualStart && item.actualEnd ? {state:'done',start:item.actualStart,startKey:dayKey(item.actualStart),end:item.actualEnd,endKey:dayKey(item.actualEnd),ended:true,completed:['delivered','non_delivery'].includes(item.semantic),workingDays:item.period?.working} : {state:'unknown'}) : actualTimelineSpan(item,todayKey)]));
+  const visible = [...actualSpans.values()].filter(span => span.state === 'doing' || span.state === 'done');
+  const starts = [...rangeItems.map(item => dayValue(item.plannedStartAt)),...(historical ? [dayValue(plannedCompletion),dayValue(actualCompletion)] : []),...visible.map(span => dayValue(span.start))].filter(value => value !== null);
+  const ends = [...rangeItems.map(item => dayValue(item.plannedDueAt)),...(historical ? [dayValue(plannedCompletion),dayValue(actualCompletion)] : []),...visible.map(span => dayValue(span.endKey))].filter(value => value !== null);
+  const timelineStart = starts.length ? Math.min(...starts) : null, timelineEnd = ends.length ? Math.max(...ends) : null;
+    const timelineCard = node('div', 'card requirement-timeline-card');
+    if (!timelineItems.length) {
+      timelineCard.append(emptyCard('当前需求没有可识别的核心专业子单或测试工作单。'));
+    } else {
+      const timeline = node('div', 'requirement-timeline');
+      const timelineInner = node('div', 'requirement-timeline-inner');
+      timeline.tabIndex = 0;
+      timeline.setAttribute('role', 'region');
+      timeline.setAttribute('aria-label', '按日工单时间线，可横向滚动；左侧工单信息固定');
+      const days = requirementCalendar(timelineStart, timelineEnd, management.calendar ?? {});
+      if (historical && !management.calendar) for (const day of days) { day.working=null; day.special=false; }
+      timelineInner.style.setProperty('--day-count', String(Math.max(1, days.length)));
+      const axis = node('div', 'requirement-timeline-axis');
+      axis.append(node('div', 'requirement-axis-corner', historical ? '工单' : '工单 / 预估 / 实际'));
+      const axisTrack = node('div', 'requirement-axis-track');
+      if (days.length) {
+        const weeks = node('div', 'requirement-weeks'), dates = node('div', 'requirement-dates');
+        for (let index = 0; index < days.length;) {
+          let end = index + 1;
+          while (end < days.length && days[end].weekday !== 1) end++;
+          const week = node('span', null, 'W' + (weeks.childElementCount + 1) + ' · ' + days[index].key.slice(5) + '–' + days[end - 1].key.slice(5));
+          week.style.gridColumn = 'span ' + (end - index);
+          weeks.append(week); index = end;
+        }
+        for (const day of days) {
+          const cell = node('div', 'requirement-day' + (day.working===false ? ' rest' : day.special ? ' special' : ''));
+          cell.append(node('strong', null, day.key.slice(8)), node('small', null, '日一二三四五六'[day.weekday]));
+          if (day.working===false || day.special) cell.append(node('em', null, day.special ? '班' : '休'));
+          dates.append(cell);
+        }
+        axisTrack.append(weeks, dates);
+      } else {
+        axisTrack.append(node('span', 'requirement-range-note', '日期范围未完整配置或超过十年；请查看每张工单的起止时间'));
+      }
+      axis.append(axisTrack);
+      timelineInner.append(axis);
+      const today = historical ? null : requirementCalendar(new Date(), new Date())[0]?.key;
+      const todayIndex = days.findIndex(day => day.key === today);
+      for (const item of timelineItems) {
+        const row = node('div', 'requirement-timeline-row');
+        if (historical) { row.dataset.kind=item.kind; row.dataset.function=item.functionName??''; }
+        row.tabIndex = 0;
+        row.setAttribute('role', 'button');
+        row.setAttribute('aria-label', '查看任务详情：' + item.title);
+        const openTask = () => onOpen?.(item, row);
+        row.addEventListener('click', openTask);
+        row.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openTask(); }
+        });
+        const actual = actualSpans.get(item.id) ?? { state: 'unknown' };
+        const actualText = timelineActualText(historical ? {start:item.actualStart,end:item.actualEnd,workingDays:item.period?.working} : actual, {historical});
+        const label = node('div', 'requirement-timeline-label');
+        const taskTitle = node('div', 'timeline-task-title');
+        const taskName = node('b', null, item.title || '未命名工单');
+        if (item.kind === 'professional' && requirement.rules?.foundation?.value?.includes(item.functionName)) {
+          const star = node('span', 'foundation-task-star', '★');
+          star.title = '基础流程任务';
+          star.setAttribute('aria-label', '基础流程任务');
+          taskTitle.append(star);
+        }
+        taskTitle.append(taskName);
+        label.append(taskTitle, node('span', 'gantt-estimate-label', timelineEstimateText(item)), node('span', 'gantt-actual-label ' + (actual.state === 'not_started' ? 'is-pending' : actual.state === 'unknown' ? 'is-unknown' : 'is-active'), actualText));
+        const track = node('div', 'requirement-track');
+        const itemDays = requirementCalendar(item.plannedStartAt, item.plannedDueAt);
+        const startIndex = days.findIndex(day => day.key === itemDays[0]?.key);
+        const endIndex = days.findIndex(day => day.key === itemDays.at(-1)?.key);
+        const actualStartIndex = actual.startKey ? days.findIndex(day => day.key === actual.startKey) : -1;
+        const actualEndIndex = actual.endKey ? days.findIndex(day => day.key === actual.endKey) : -1;
+        for (const day of days) track.append(node('span', 'requirement-day-cell' + (!day.working ? ' rest' : day.special ? ' special' : '')));
+        if (todayIndex >= 0) {
+          const marker = node('span', 'requirement-today');
+          marker.style.left = ((todayIndex + .5) / days.length * 100) + '%';
+          marker.title = '今天（北京时间）：' + today;
+          track.append(marker);
+        }
+        const tone = timelineTone(item);
+        if (startIndex >= 0 && endIndex >= startIndex) {
+          const hasFeedback = !['delivered', 'non_delivery', 'not_started'].includes(item.semantic) && Boolean(item.risk?.feedback?.progressPercent != null && item.risk?.feedback?.situation && item.risk?.feedback?.submittedAt);
+          const bar = node('div', 'requirement-bar ' + tone + (hasFeedback ? ' has-feedback' : ''), timelineStatusText(item));
+          bar.style.left = (startIndex / days.length * 100) + '%';
+          bar.style.width = ((endIndex - startIndex + 1) / days.length * 100) + '%';
+          bar.title = item.title + ' · ' + timelineStatusText(item) + ' · ' + timelineEstimateText(item);
+          track.append(bar);
+        } else {
+          track.append(node('div', 'requirement-unplanned', historical ? '未排期，不绘制计划时间条' : '周期未配置，不绘制预估时间条'));
+        }
+        if (actual.state === 'doing' || actual.state === 'done') {
+          if (actualStartIndex >= 0 && actualEndIndex >= actualStartIndex) {
+            const actualBar = node('div', 'requirement-actual-bar ' + tone);
+            actualBar.style.left = (actualStartIndex / days.length * 100) + '%';
+            actualBar.style.width = ((actualEndIndex - actualStartIndex + 1) / days.length * 100) + '%';
+            actualBar.title = item.title + ' · ' + actualText;
+            if (actual.completed) actualBar.append(node('i', null));
+            track.append(actualBar);
+          }
+        }
+        if (historical) {
+          for (const [value, kind, title] of (dayKey(plannedCompletion) && dayKey(plannedCompletion)===dayKey(actualCompletion) ? [[actualCompletion,'actual','计划/实际完成']] : [[plannedCompletion,'plan','计划完成'],[actualCompletion,'actual','实际完成']])) {
+            const index = days.findIndex(day => day.key === dayKey(value));
+            if (index >= 0) { const marker = node('span', 'history-completion ' + kind); marker.style.left = ((index + .5) / days.length * 100) + '%'; marker.title = title + '：' + dayKey(value); if(item===timelineItems[0]) marker.append(node('span','history-marker-caption',title+' '+dayKey(value).slice(5))); track.append(marker); }
+          }
+          const dueIndex = days.findIndex(day => day.key === dayKey(item.plannedDueAt));
+          if (dueIndex >= 0 && actualEndIndex > dueIndex) { const extension = node('div','history-extension'); extension.style.left = ((dueIndex + 1) / days.length * 100) + '%'; extension.style.width = ((actualEndIndex - dueIndex) / days.length * 100) + '%'; track.append(extension); }
+        }
+        row.append(label, track);
+        timelineInner.append(row);
+      }
+      timeline.append(timelineInner);
+      const legend = node('div', 'requirement-timeline-legend');
+      for (const [tone, text] of [['done', '终态'], ['active', '进行中 / 处理中'], ['pending', '未开始'], ['risk', '已逾期'], ['rest', '休息日（不计工作日）'], ['special', '特殊工作日（计工作日）']]) {
+        const entry = node('span'); entry.append(node('i', 'requirement-legend-dot ' + tone), node('span', null, text)); legend.append(entry);
+      }
+      legend.append(node('span', null, '实线：实际执行起止（包含暂停间隔）；历时按有效计时累计；圆点：有实际结束且已进入终态；灰线：今天（北京时间）'));
+      if (historical) {
+        legend.replaceChildren();
+        for(const [kind,text] of [['planned','计划（最终计划快照）'],['art','实际 · 资产类'],['dev','实际 · 生产类'],['test','实际 · 测试'],['accept','实际 · 验收'],['extension','超出计划期限'],['plan-marker','计划完成线'],['actual-marker','实际完成线']]) { const entry=node('span'); entry.append(node('i','history-legend-dot '+kind),document.createTextNode(text)); legend.append(entry); }
+        legend.append(node('div','history-timeline-note',management.calendar?'时间线可左右滑动查看完整区间；灰色为休息日、浅绿色为特殊工作日。计划与实际同日完成时合并标记；空白表示环节衔接间隙，不作工单计时历时。':'冻结日历缺失，不标注历史休息日或特殊工作日；工作日周期不可计算。'));
+      }
+      timelineCard.append(timeline, legend);
+    }
+
+  return timelineCard;
+}
+
 function renderHistoryItems(container, data, kind) {
   container.replaceChildren();
   if (!data.items.length) {
@@ -1694,13 +1830,6 @@ async function renderRequirements(current, view) {
     const plannedEnds = direct.map(item => dayValue(item.plannedDueAt)).filter(value => value !== null);
     const plannedStart = plannedStarts.length ? Math.min(...plannedStarts) : null;
     const plannedEnd = plannedEnds.length ? Math.max(...plannedEnds) : null;
-    const todayKey = dayKey(new Date());
-    const actualSpans = new Map(timelineItems.map(item => [item.id, actualTimelineSpan(item, todayKey)]));
-    const visibleActualSpans = [...actualSpans.values()].filter(span => span.state === 'doing' || span.state === 'done');
-    const timelineStarts = [...plannedStarts, ...visibleActualSpans.map(span => dayValue(span.start))];
-    const timelineEnds = [...plannedEnds, ...visibleActualSpans.map(span => dayValue(span.endKey))];
-    const timelineStart = timelineStarts.length ? Math.min(...timelineStarts) : null;
-    const timelineEnd = timelineEnds.length ? Math.max(...timelineEnds) : null;
     const terminalCount = direct.filter(item => ['delivered', 'non_delivery'].includes(item.semantic)).length;
     const issueCount = direct.filter(item => item.issues?.length).length;
     const currentStage = !requirement.stages.foundation?.complete ? '基础流程'
@@ -1738,110 +1867,7 @@ async function renderRequirements(current, view) {
     timelineHead.firstChild.append(node('div', 'section-title', '工单时间线'), node('div', 'note', timelineItems.length + ' 张核心专业子单与测试工作单'));
     timelineHead.append(link('打开版本任务', versionHash(version.id), 'button small'));
     timelineSection.append(timelineHead);
-    const timelineCard = node('div', 'card requirement-timeline-card');
-    if (!timelineItems.length) {
-      timelineCard.append(emptyCard('当前需求没有可识别的核心专业子单或测试工作单。'));
-    } else {
-      const timeline = node('div', 'requirement-timeline');
-      const timelineInner = node('div', 'requirement-timeline-inner');
-      timeline.tabIndex = 0;
-      timeline.setAttribute('role', 'region');
-      timeline.setAttribute('aria-label', '按日工单时间线，可横向滚动；左侧工单信息固定');
-      const days = requirementCalendar(timelineStart, timelineEnd, management.calendar);
-      timelineInner.style.setProperty('--day-count', String(Math.max(1, days.length)));
-      const axis = node('div', 'requirement-timeline-axis');
-      axis.append(node('div', 'requirement-axis-corner', '工单 / 预估 / 实际'));
-      const axisTrack = node('div', 'requirement-axis-track');
-      if (days.length) {
-        const weeks = node('div', 'requirement-weeks'), dates = node('div', 'requirement-dates');
-        for (let index = 0; index < days.length;) {
-          let end = index + 1;
-          while (end < days.length && days[end].weekday !== 1) end++;
-          const week = node('span', null, 'W' + (weeks.childElementCount + 1) + ' · ' + days[index].key.slice(5) + '–' + days[end - 1].key.slice(5));
-          week.style.gridColumn = 'span ' + (end - index);
-          weeks.append(week); index = end;
-        }
-        for (const day of days) {
-          const cell = node('div', 'requirement-day' + (!day.working ? ' rest' : day.special ? ' special' : ''));
-          cell.append(node('strong', null, day.key.slice(8)), node('small', null, '日一二三四五六'[day.weekday]));
-          if (!day.working || day.special) cell.append(node('em', null, day.special ? '班' : '休'));
-          dates.append(cell);
-        }
-        axisTrack.append(weeks, dates);
-      } else {
-        axisTrack.append(node('span', 'requirement-range-note', '日期范围未完整配置或超过十年；请查看每张工单的起止时间'));
-      }
-      axis.append(axisTrack);
-      timelineInner.append(axis);
-      const today = requirementCalendar(new Date(), new Date())[0]?.key;
-      const todayIndex = days.findIndex(day => day.key === today);
-      for (const item of timelineItems) {
-        const row = node('div', 'requirement-timeline-row');
-        row.tabIndex = 0;
-        row.setAttribute('role', 'button');
-        row.setAttribute('aria-label', '查看任务详情：' + item.title);
-        const openTask = () => openTaskDrawer(version, { items: [] }, management, { ...current, taskId: item.sourceTaskId }, { returnFocus: row, onSaved: () => route() });
-        row.addEventListener('click', openTask);
-        row.addEventListener('keydown', event => {
-          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openTask(); }
-        });
-        const actual = actualSpans.get(item.id) ?? { state: 'unknown' };
-        const label = node('div', 'requirement-timeline-label');
-        const taskTitle = node('div', 'timeline-task-title');
-        const taskName = node('b', null, item.title || '未命名工单');
-        if (item.kind === 'professional' && requirement.rules?.foundation?.value?.includes(item.functionName)) {
-          const star = node('span', 'foundation-task-star', '★');
-          star.title = '基础流程任务';
-          star.setAttribute('aria-label', '基础流程任务');
-          taskTitle.append(star);
-        }
-        taskTitle.append(taskName);
-        label.append(taskTitle, node('span', 'gantt-estimate-label', timelineEstimateText(item)), node('span', 'gantt-actual-label ' + (actual.state === 'not_started' ? 'is-pending' : actual.state === 'unknown' ? 'is-unknown' : 'is-active'), timelineActualText(actual)));
-        const track = node('div', 'requirement-track');
-        const itemDays = requirementCalendar(item.plannedStartAt, item.plannedDueAt);
-        const startIndex = days.findIndex(day => day.key === itemDays[0]?.key);
-        const endIndex = days.findIndex(day => day.key === itemDays.at(-1)?.key);
-        const actualStartIndex = actual.startKey ? days.findIndex(day => day.key === actual.startKey) : -1;
-        const actualEndIndex = actual.endKey ? days.findIndex(day => day.key === actual.endKey) : -1;
-        for (const day of days) track.append(node('span', 'requirement-day-cell' + (!day.working ? ' rest' : day.special ? ' special' : '')));
-        if (todayIndex >= 0) {
-          const marker = node('span', 'requirement-today');
-          marker.style.left = ((todayIndex + .5) / days.length * 100) + '%';
-          marker.title = '今天（北京时间）：' + today;
-          track.append(marker);
-        }
-        const tone = timelineTone(item);
-        if (startIndex >= 0 && endIndex >= startIndex) {
-          const hasFeedback = !['delivered', 'non_delivery', 'not_started'].includes(item.semantic) && Boolean(item.risk?.feedback?.progressPercent != null && item.risk?.feedback?.situation && item.risk?.feedback?.submittedAt);
-          const bar = node('div', 'requirement-bar ' + tone + (hasFeedback ? ' has-feedback' : ''), timelineStatusText(item));
-          bar.style.left = (startIndex / days.length * 100) + '%';
-          bar.style.width = ((endIndex - startIndex + 1) / days.length * 100) + '%';
-          bar.title = item.title + ' · ' + timelineStatusText(item) + ' · ' + timelineEstimateText(item);
-          track.append(bar);
-        } else {
-          track.append(node('div', 'requirement-unplanned', '周期未配置，不绘制预估时间条'));
-        }
-        if (actual.state === 'doing' || actual.state === 'done') {
-          if (actualStartIndex >= 0 && actualEndIndex >= actualStartIndex) {
-            const actualBar = node('div', 'requirement-actual-bar ' + tone);
-            actualBar.style.left = (actualStartIndex / days.length * 100) + '%';
-            actualBar.style.width = ((actualEndIndex - actualStartIndex + 1) / days.length * 100) + '%';
-            actualBar.title = item.title + ' · ' + timelineActualText(actual);
-            if (actual.completed) actualBar.append(node('i', null));
-            track.append(actualBar);
-          }
-        }
-        row.append(label, track);
-        timelineInner.append(row);
-      }
-      timeline.append(timelineInner);
-      const legend = node('div', 'requirement-timeline-legend');
-      for (const [tone, text] of [['done', '终态'], ['active', '进行中 / 处理中'], ['pending', '未开始'], ['risk', '已逾期'], ['rest', '休息日（不计工作日）'], ['special', '特殊工作日（计工作日）']]) {
-        const entry = node('span'); entry.append(node('i', 'requirement-legend-dot ' + tone), node('span', null, text)); legend.append(entry);
-      }
-      legend.append(node('span', null, '实线：实际执行起止（包含暂停间隔）；历时按有效计时累计；圆点：有实际结束且已进入终态；灰线：今天（北京时间）'));
-      timelineCard.append(timeline, legend);
-    }
+    const timelineCard = renderWorkTimeline(timelineItems, management, {requirement,rangeItems:direct,onOpen:(item,row)=>openTaskDrawer(version,{items:[]},management,{...current,taskId:item.sourceTaskId},{returnFocus:row,onSaved:()=>route()})});
     timelineSection.append(timelineCard);
     wrap.append(timelineSection);
 
@@ -2760,16 +2786,9 @@ async function renderConfig(view, current) {
 }
 
 
-function renderHistory(view) {
-  placeholderPage(
-    view,
-    '历史查询',
-    'P10 生命周期与留档后端尚未接入；当前可查看版本任务的来源历史',
-    '历史查询待后续批次接入',
-    ['本批不展示演示留档、上线结论或虚构历史统计。来源动态和系统观察记录已能在版本任务详情中读取。'],
-    ['来源动态时间不能替代实际状态发生时间。', '观察历史只表示系统何时读到变化。', '历史统计仅应使用已确认留档且实际上线的版本。'],
-    [['查看版本与任务', '#/versions', true], ['打开功能验收', '/acceptance', false]]
-  );
+async function renderHistory(view, current) {
+  setTitle('历史查询', '');
+  return renderHistoryPage(view, current, {api,navigate,renderTimeline:renderWorkTimeline});
 }
 
 function showLogin(message) {

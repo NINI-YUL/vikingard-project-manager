@@ -1,3 +1,5 @@
+import {historicalTime} from './history-time.mjs';
+import {readHistory} from './history.mjs';
 import {enqueueTbSync,readTbSync,retryTbSync} from './tb-sync-jobs.mjs';
 import {readAnomalies,refreshAnomalies} from './anomalies.mjs';
 import {readPersonnel,setPersonnelPosition} from './personnel.mjs';
@@ -15,6 +17,8 @@ import {lifecyclePreview,lifecycleRecords,changeLifecycle,prepareResume,enrollme
 import { enrollVersion, syncVersion } from './version-source.mjs';
 
 const assets = new Map([['/', ['text/html; charset=utf-8','index.html']],['/acceptance', ['text/html; charset=utf-8','acceptance.html']],['/acceptance.html', ['text/html; charset=utf-8','acceptance.html']],['/app.js',['text/javascript; charset=utf-8','app.js']],['/shell.js',['text/javascript; charset=utf-8','shell.js']],['/shell.css',['text/css; charset=utf-8','shell.css']],['/function-catalog.mjs',['text/javascript; charset=utf-8','../function-catalog.mjs']],['/feedback-ui.js',['text/javascript; charset=utf-8','feedback-ui.js']],['/management-ui.js',['text/javascript; charset=utf-8','management-ui.js']],['/style.css',['text/css; charset=utf-8','style.css']]]);
+assets.set('/history-ui.js', ['text/javascript; charset=utf-8', 'history-ui.js']);
+assets.set('/history.css', ['text/css; charset=utf-8', 'history.css']);
 assets.set('/tb-sync-ui.js', ['text/javascript; charset=utf-8', 'tb-sync-ui.js']);
 assets.set('/version-lifecycle-ui.js', ['text/javascript; charset=utf-8', 'version-lifecycle-ui.js']);
 assets.set('/position-catalog.mjs', ['text/javascript; charset=utf-8', '../position-catalog.mjs']);
@@ -86,6 +90,12 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         return json(res,status,data);
       };
       if(req.method==='GET'&&['/api/anomalies','/api/anomalies/audit'].includes(path))return reply(200,await readAnomalies(pool,actor,{corpId:config.dingtalk.corpId,versionId:url.searchParams.get('version'),kind:url.searchParams.get('kind')||'',audit:path.endsWith('/audit'),offset:Number(url.searchParams.get('offset')||0),from:url.searchParams.get('from')||'',to:url.searchParams.get('to')||''}));
+      const historicalTimeTarget=path.match(/^\/api\/versions\/([0-9a-f-]{36})\/history-time(?:\/(preview|save))?$/i);
+      if(historicalTimeTarget){
+        const [,versionId,action]=historicalTimeTarget;
+        if(req.method==='GET'&&!action)return json(res,200,await historicalTime(pool,actor,{corpId:config.dingtalk.corpId,versionId}));
+        if(req.method==='POST'&&action)return json(res,200,await historicalTime(pool,actor,{corpId:config.dingtalk.corpId,versionId,input:await body(req,16384),save:action==='save'}));
+      }
       const feedbackTarget=path.match(/^\/api\/feedback\/versions\/([0-9a-f-]{36})$/i);
       if(req.method==='GET'&&feedbackTarget)return reply(200,await feedbackOverview(pool,actor,feedbackTarget[1],Number(url.searchParams.get('offset')??0)));
       const noticeTarget=path.match(/^\/api\/notifications\/versions\/([0-9a-f-]{36})$/i);
@@ -105,6 +115,8 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         const sourceIds=Array.isArray(input.sourceIds)?input.sourceIds:[input.sourceId];
         return reply(200,await refreshFeedbackBatch(pool,actor,{sourceIds,versionId:input.versionId,reason:input.reason},source,feedbackReader??createFeedbackReader(config)));
       }
+      const archiveTarget=path.match(/^\/api\/history(?:\/versions\/([0-9a-f-]{36})(?:\/requirements\/([0-9a-f-]{36}))?)?$/i);
+      if(req.method==='GET'&&archiveTarget)return reply(200,await readHistory(pool,actor,{corpId:config.dingtalk.corpId,versionId:archiveTarget[1]??null,requirementId:archiveTarget[2]??null,year:url.searchParams.get('year')??'',sort:url.searchParams.get('sort')??'release-desc'}));
       const personnel=path.match(/^\/api\/personnel(?:\/([0-9a-f-]{36})(\/history)?)?$/i);
       if(req.method==='GET'&&personnel)return reply(200,await readPersonnel(pool,actor,{corpId:config.dingtalk.corpId,versionId:url.searchParams.get('version')||null,personId:personnel[1]??null,history:Boolean(personnel[2]),offset:Number(url.searchParams.get('offset')??0)}));
       if(req.method==='GET'&&path==='/api/management')return reply(200,await managementCatalog(pool));
@@ -126,7 +138,7 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         return reply(200,(await pool.query('SELECT p.id,p.display_name AS "displayName" FROM people p JOIN identity_mappings i ON i.person_id=p.id WHERE p.active AND i.enabled AND i.confirmed AND i.corp_id=$1 ORDER BY p.display_name,p.id',[config.dingtalk.corpId])).rows);
       }
       if(req.method==='POST'&&path==='/api/versions/enrollment-preview'){requireRole(actor,'admin');if(!source)throw new Denied(409,'来源读取尚未配置');return reply(200,await enrollmentPreview(pool,actor,await body(req),source));}
-      if(req.method==='GET'&&path==='/api/version-lifecycle')return reply(200,await lifecycleRecords(pool,actor));
+      if(req.method==='GET'&&path==='/api/version-lifecycle')return reply(200,await lifecycleRecords(pool,actor,{corpId:config.dingtalk.corpId,search:url.searchParams.get('search')??'',releaseFrom:url.searchParams.get('releaseFrom')??'',releaseTo:url.searchParams.get('releaseTo')??'',page:url.searchParams.get('page')??1,pageSize:url.searchParams.get('pageSize')??20}));
       const resumePreviewTarget=path.match(/^\/api\/versions\/([0-9a-f-]{36})\/lifecycle\/resume-preview$/i);
       if(resumePreviewTarget&&req.method==='POST'){requireRole(actor,'admin');if(!source)throw new Denied(409,'来源读取尚未配置');return reply(200,await prepareResume(pool,actor,resumePreviewTarget[1],binding=>source.read(binding)));}
       const lifecycleTarget=path.match(/^\/api\/versions\/([0-9a-f-]{36})\/lifecycle$/i);
