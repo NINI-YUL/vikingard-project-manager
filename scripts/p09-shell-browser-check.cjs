@@ -118,9 +118,10 @@ const calendarFixture = {
       assert.equal(route.request().method(), 'GET');
       const url = new URL(route.request().url());
       let data;
-      if (url.pathname === '/api/me') data = { id: 'test', displayName: '测试用户', role: 'viewer' };
+      if (url.pathname.startsWith('/api/progress-feedback/')) data = {items:[],unknownCount:0};
+      else if (url.pathname === '/api/me') data = { id: 'test', displayName: '测试用户', role: 'viewer' };
       else if (url.pathname === '/api/versions') data = versions;
-      else if(url.pathname==='/api/version-lifecycle')data={closures:[],events:[]};
+      else if(url.pathname==='/api/version-lifecycle')data={closures:[],events:[],pagination:{page:1,pageSize:20,total:0,totalPages:1}};
       else if (url.pathname === '/api/anomalies') data = anomalyFixture(url.searchParams.get('version'));
       else if (url.pathname === '/api/anomalies/audit') data = { items: [{ id:'audit-1', occurredAt:'2026-11-23T02:00:00Z', action:'management.calendar', object:'隔离验证', actor:'管理员', result:'已记录' }], types:[], nextOffset:null };
       else if (url.pathname === '/api/status') data = { versionLifecycle:true,currentFactsSync:true,pollingEnabled: false, actualTimeEditing: true, actualTimeBatch: true };

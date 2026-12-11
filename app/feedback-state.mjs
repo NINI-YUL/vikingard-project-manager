@@ -15,6 +15,25 @@ export function feedbackDisposition(raw) {
  return value==='有效'?'active':'unknown';
 }
 
+// Shared read-only qualification; the writer still validates the original submission time.
+export function feedbackTaskIssues(context,createdTime) {
+  const {task,items,version,sync,prefix,mapping,periods,status}=context;
+  if(!task)return [{code:'identity',message:'任务身份待确认'}];
+  const issues=[];
+    const bySource=new Map(items.filter(i=>i.managed_version_id===task.managed_version_id).map(i=>[i.source_task_id,i]));
+    const parent=bySource.get(task.parent_source_task_id);
+    if((version?.lifecycle!=='enrolled'||version?.resume_pending)||!version.owner_id)issues.push({code:'version',message:"版本未活跃或负责人未确认"});
+    if(sync?.last_status!=='succeeded')issues.push({code:'sync',message:"当前来源读取未成功，反馈资格待重新核对"});
+    if(!periods.some(p=>p.managed_version_id===version?.id&&!p.ended_at&&createdTime>=milliseconds(p.started_at)))issues.push({code:'period',message:"提交不在当前已确认跟踪区间"});
+    if(objectKind(task,bySource)!=='professional'||!functions.includes(task.function_name)||task.function_resolution!=='confirmed')issues.push({code:'function',message:"不属于已确认职能的核心专业子单"});
+    if(task.source_presence!=='current'||task.availability!=='available'||task.structure_issues.length||parent?.source_presence!=='current'||parent?.structure_issues.length)issues.push({code:'structure',message:"任务或父需求来源结构待核对"});
+    if(!status||status.recovery!=='verified'||!status.semantic||terminal(status.semantic))issues.push({code:'status',message:"任务状态未确认、映射待恢复验证或已终态"});
+    if(task.source_is_done!==false||task.raw_source.isArchived!==false)issues.push({code:'terminal',message:"任务完成或归档状态不允许反馈"});
+    if(task.raw_source.id!==task.source_task_id||task.raw_source.projectId!==version?.teambition_project_id||(!Number.isSafeInteger(task.raw_source.uniqueId)||task.raw_source.uniqueId<=0)||String(task.raw_source.uniqueId)!==task.visible_key||!prefix)issues.push({code:'identity',message:"稳定任务身份、项目或可见编号证据不完整"});
+    if(!mapping?.enabled||!mapping.active||!mapping.identity_enabled||!mapping.confirmed||mapping.corp_id!==version?.corp_id)issues.push({code:'mapping',message:"当前执行者的跨平台身份映射未确认或已停用"});
+  return issues;
+}
+
 export function evaluateFeedback(record,raw,context) {
   const {task,items,version,sync,prefix,mapping,source,periods,status}=context;
   const reasons=[];
@@ -26,17 +45,7 @@ export function evaluateFeedback(record,raw,context) {
   if(raw.createdBy?.unionId!==record.created_by_union_id)reasons.push('平台创建人发生变化');
   if(record.created_time>Date.now())reasons.push('平台创建时间晚于本次读取');
   if(task) {
-    const bySource=new Map(items.filter(i=>i.managed_version_id===task.managed_version_id).map(i=>[i.source_task_id,i]));
-    const parent=bySource.get(task.parent_source_task_id);
-    if((version?.lifecycle!=='enrolled'||version?.resume_pending)||!version.owner_id)reasons.push('版本未活跃或负责人未确认');
-    if(sync?.last_status!=='succeeded')reasons.push('当前来源读取未成功，反馈资格待重新核对');
-    if(!periods.some(p=>p.managed_version_id===version?.id&&!p.ended_at&&record.created_time>=milliseconds(p.started_at)))reasons.push('提交不在当前已确认跟踪区间');
-    if(objectKind(task,bySource)!=='professional'||!functions.includes(task.function_name)||task.function_resolution!=='confirmed')reasons.push('不属于已确认职能的核心专业子单');
-    if(task.source_presence!=='current'||task.availability!=='available'||task.structure_issues.length||parent?.source_presence!=='current'||parent?.structure_issues.length)reasons.push('任务或父需求来源结构待核对');
-    if(!status||status.recovery!=='verified'||!status.semantic||terminal(status.semantic))reasons.push('任务状态未确认、映射待恢复验证或已终态');
-    if(task.source_is_done!==false||task.raw_source.isArchived!==false)reasons.push('任务完成或归档状态不允许反馈');
-    if(task.raw_source.id!==task.source_task_id||task.raw_source.projectId!==version?.teambition_project_id||(!Number.isSafeInteger(task.raw_source.uniqueId)||task.raw_source.uniqueId<=0)||String(task.raw_source.uniqueId)!==task.visible_key||!prefix)reasons.push('稳定任务身份、项目或可见编号证据不完整');
-    if(!mapping?.enabled||!mapping.active||!mapping.identity_enabled||!mapping.confirmed||mapping.corp_id!==version?.corp_id)reasons.push('当前执行者的跨平台身份映射未确认或已停用');
+    reasons.push(...feedbackTaskIssues(context,record.created_time).map(issue=>issue.message));
     if(!reasons.length) {
       const result=validateFeedback([raw],{task:{projectId:version.teambition_project_id,uniqueId:task.raw_source.uniqueId,content:task.title,executorId:task.executor_source_id,isDone:task.source_is_done,isArchived:task.raw_source.isArchived},project:{id:version.teambition_project_id,uniqueIdPrefix:prefix},mapping:{confirmed:true,tbUserId:task.executor_source_id,unionId:mapping.union_id}}).results[0];
       return {verdict:result.verdict==='passes_checked_rules'?'valid':result.verdict,reasons:[...result.reasons,...result.reviews],progressPercent:result.progressPercent};

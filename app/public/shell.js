@@ -1,3 +1,4 @@
+import {setupProgressFeedback} from './progress-feedback-ui.js';
 import { renderHistoryPage } from './history-ui.js';
 import { positions as POSITION_NAMES } from '../position-catalog.mjs';
 import { setupManagement } from './management-ui.js';
@@ -417,7 +418,7 @@ export function actionRiskSummary(facts) {
     if(!groups.has(key))groups.set(key,{version:item.version,sourceTaskId:item.parentSourceTaskId,title:item.requirementTitle,items:[],level:'unknown'});
     groups.get(key).items.push(item);
   }
-  for(const group of groups.values())group.level=group.items.some(i=>i.risk?.level==='high')?'high':group.items.some(i=>i.risk?.level==='watch')?'watch':group.items.some(i=>!i.risk||i.risk.level==='unknown')?'unknown':'normal';
+  for(const group of groups.values())group.level=group.items.some(i=>i.risk?.level==='high')?'high':group.items.some(i=>i.risk?.level==='watch')?'watch':group.items.some(i=>!i.risk||i.risk.level==='unknown')?'unknown':group.items.every(i=>i.risk?.level==='pending')?'pending':'normal';
   for(const item of riskItems){
     const key=ownerKey(item);
     if(!owners.has(key))owners.set(key,{name:item.executorName||'执行者身份待核对',items:[],all:[]});
@@ -428,7 +429,7 @@ export function actionRiskSummary(facts) {
 }
 
 function riskPill(risk) {
-  const styles={high:['red','高风险'],watch:['amber','需关注'],normal:['green','正常'],unknown:['','未知']};
+  const styles={high:['red','高风险'],watch:['amber','需关注'],normal:['green','正常'],pending:['','待开始'],unknown:['','未知']};
   const [tone,label]=styles[risk?.level]||styles.unknown;
   return node('span','pill '+tone,label);
 }
@@ -891,7 +892,8 @@ async function renderAction(current, view) {
   const riskHead=risk.firstElementChild,copy=node('div','risk-head-copy');
   copy.append(node('h2','section-title','风险关注'));
   riskHead.replaceChildren(copy,node('span','pill red risk-section-count',failed?'总数未知':riskGroups.length+' 个需求 · '+riskSummary.riskItems.length+' 张工单'));
-  if(riskSummary.unknown)risk.append(node('p','note',riskSummary.unknown+' 张核心专业子单风险未知，保留有效反馈与提交时间；暂不自动判断本轮未反馈。'));
+  feedbackUi.unknownEntry({head:riskHead,contexts,current,functions:selectedFunctions(current.raw)});
+  if(riskSummary.unknown)risk.append(node('p','note','未知不等于未反馈；点击“工单风险未知”查看原因与处理入口。'));
   for(const group of riskGroups){
     const detail=node('details','action-risk '+(group.level==='high'?'high':''));detail.open=true;
     const summary=node('summary'),title=node('div','risk-group-title');title.append(riskPill(group),node('strong',null,group.title||'所属需求待核对'));
@@ -1399,7 +1401,7 @@ function renderTaskPanel(version, tasks, management, current, onClose = () => na
     };
     const dev = fact.timing?.development?.workingDays;
     const test = fact.timing?.test?.workingDays;
-    if(fact.risk){add('业务风险',({high:'高风险',watch:'需关注',normal:'正常',unknown:'未知'})[fact.risk.level]);add('反馈与计划对比',feedbackSummary(fact));add('风险说明',fact.risk.reason);if(fact.risk.feedback?.note)add('风险原因 / 所需协助',fact.risk.feedback.note);}
+    if(fact.risk){add('业务风险',({high:'高风险',watch:'需关注',normal:'正常',pending:'待开始',unknown:'未知'})[fact.risk.level]);add('反馈与计划对比',feedbackSummary(fact));add('风险说明',fact.risk.reason);if(fact.risk.feedback?.note)add('风险原因 / 所需协助',fact.risk.feedback.note);}
     add('计划工作日', fact.planWorkingDays === null || fact.planWorkingDays === undefined ? '未知' : fact.planWorkingDays + ' 日');
     const terminalDue = fact.semantic === 'delivered' ? '已完成，无需到期提醒' : fact.semantic === 'non_delivery' ? '已结束，无需到期提醒' : null;
     add('到期判断', terminalDue ?? (fact.due?.overdue ? '已逾期 ' + fact.due.workingDays + ' 个工作日' : fact.due?.dueSoon ? '3 个工作日内到期' : fact.due ? '未逾期' : '不可判断'));
@@ -1892,6 +1894,7 @@ async function renderRequirements(current, view) {
     wrap.append(otherSection);
   }
 
+  if(requirement&&wrap.querySelector('.requirement-overview'))feedbackUi.requirementTab({wrap,overview:wrap.querySelector('.requirement-overview'),version,requirement,current});
   view.replaceChildren(wrap);
 }
 
@@ -2874,4 +2877,7 @@ async function boot() {
   }
 }
 
+const feedbackUi=setupProgressFeedback({api,node,button,link,buildTable,formatDate:formatRiskDateTime,navigate,requirementsHash,
+  openTask:async(item,trigger)=>{try{const version=(await loadVersions()).find(v=>v.id===item.versionId);if(!version)throw new Error('任务所属活跃版本不可用');const management=await managementFor(version.id);openTaskDrawer(version,{items:[]},management,{...parseHash(location.hash),taskId:item.sourceTaskId},{returnFocus:trigger});}catch(error){showMessage('任务详情读取失败：'+error.message,'error');}}
+});
 if (typeof document !== 'undefined') boot();

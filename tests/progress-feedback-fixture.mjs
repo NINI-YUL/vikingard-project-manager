@@ -1,0 +1,17 @@
+import {feedbackRow} from '../app/progress-feedback.mjs';
+export const version={id:'11111111-1111-4111-8111-111111111111',displayName:'V1.8.0',display_name:'V1.8.0',uniqueIdPrefix:'TB',unique_id_prefix:'TB',ownerName:'负责人',ownerConfirmed:true,projectName:'隔离项目',syncStatus:'succeeded',lifecycle:'enrolled'};
+const id=n=>'22222222-2222-4222-8222-'+String(n).padStart(12,'0');
+export const roots=[{id:id(1),sourceTaskId:'root-1',title:'公会跨服战',kind:'requirement',typeName:'需求'},{id:id(2),sourceTaskId:'root-2',title:'商城重构',kind:'requirement',typeName:'需求'}];
+export const accepted={id:'revision-valid',sourceRecordId:'record-1',feedbackRecord:'反馈-001',submittedAt:'2026-12-10T08:40:00Z',submitterName:'林舟',progressPercent:45,situation:'进度正常',help:'等待接口字段确认',note:'等待接口字段确认',validationResult:'校验通过',verdict:'valid',adopted:true,wasAdopted:true,reasons:[]};
+export const rejected={...accepted,id:'revision-reject',sourceRecordId:'record-2',feedbackRecord:'反馈-002',progressPercent:70,submittedAt:'2026-12-11T01:30:00Z',submitterName:'另一提交人',adopted:false,wasAdopted:false,validationResult:'校验未通过',verdict:'reject',reasons:['提交人和实际执行者不一致']};
+export const facts=[],rows=[];
+const definitions=[['服务端联调','need'],['客户端联调','review'],['公会大厅界面','normal'],['战场 HUD 接入','plan'],['战斗开场特效','mapping'],['赛季规则配置','mapping'],['跨服压测方案','aux'],['跨服战验收','aux'],['商城客户端重构','need'],['商城 UI 适配','review'],['商城服务端接口','review'],['商城动效适配','need'],['商城埋点配置','status']];
+for(const [index,[title,kind]] of definitions.entries()){
+ const root=roots[index<8?0:1];
+ const fact={id:id(index+10),sourceTaskId:'task-'+index,parentSourceTaskId:root.sourceTaskId,title,key:String(2219+index),kind:kind==='aux'?'auxiliary':'professional',typeName:kind==='aux'?'辅助子单':'子需求',functionName:'客户端',rawStatus:'进行中',semantic:'developing',sourcePresence:'current',executorName:'林舟',executorPersonId:'person',requirementTitle:root.title,plannedStartAt:kind==='plan'?null:'2026-12-01',plannedDueAt:'2026-12-15',planWorkingDays:kind==='plan'?null:10,due:{overdue:false,dueSoon:false},risk:kind==='aux'?null:{level:kind==='normal'?'normal':'unknown',reason:'暂无有效反馈'},issues:[],timing:{development:{unknown:true,rounds:[]},test:{unknown:true,rounds:[]}}};facts.push(fact);
+ const issues=['mapping','status'].includes(kind)?[{code:kind}]:[];
+ rows.push(feedbackRow({fact,version,root,issues,current:{state:kind==='review'?'review':'unknown'},valid:['normal','plan'].includes(kind)||index===1?accepted:null,latest:kind==='review'?rejected:['normal','plan'].includes(kind)?accepted:null,canManage:true}));
+}
+for(const row of rows)row.nextCollection=row.collectionStatus==='需要采集'?{at:'2026-12-15T02:00:00.000Z',ruleSource:'version',schedules:[{day:2,time:'10:00'},{day:4,time:'10:00'}],reason:null}:null;
+const stage={calculable:false,complete:false,completedCount:0,totalCount:2,blockedTaskCount:1,incompleteFunctions:[],missingFunctions:[],plannedCompletion:{latestDate:null,unknownCount:1}};
+export const management={versionId:version.id,items:[...roots,...facts],requirements:roots.map(root=>({id:root.id,title:root.title,stages:{foundation:stage,detail:stage,test:stage},risk:{level:'unknown'}})),calendar:{},progress:{coreRequirementCount:2,foundation:{total:2,completed:0,percent:0},detail:{total:2,completed:0,percent:0},test:{total:2,completed:0,percent:0},optimization:{total:0,stateComplete:0}},optimizations:[],concurrency:{threshold:3,attention:[]},sourceSnapshotAt:'2026-12-11T00:00:00Z',sourceSyncStatus:'succeeded',calculatedAt:'2026-12-11T01:00:00Z',revision:1};
