@@ -854,18 +854,17 @@ async function renderAction(current, view) {
   scope.append(node('span', null, '当前范围：' + contexts.length + ' 个活跃版本'));
   const guide = node('details', 'scope-guide');
   guide.append(node('summary', null, '统计口径与说明'), node('p', null,
-    '仅统计核心需求下的核心专业子单。三日内按公司工作日历计算；缺少计划时间或状态映射的工单无法判断到期。职能筛选不影响数据待处理。有效反馈“存在风险”为高风险；反馈比提交时的计划进度落后至少20个百分点为需关注。不把缺失数据填成正常，不按采集节点自动判断未反馈。'));
+    '顶部按核心专业子单逐张统计，不按需求聚合数量；高风险与需关注不重复计数。仅统计核心需求下的核心专业子单。三日内按公司工作日历计算；缺少计划时间或状态映射的工单无法判断到期。职能筛选不影响数据待处理。有效反馈“存在风险”为高风险；反馈比提交时的计划进度落后至少20个百分点为需关注。不把缺失数据填成正常，不按采集节点自动判断未反馈。'));
   scope.append(node('span', 'note', '仅统计核心需求下的核心专业子单'), guide);
   wrap.append(scope);
   if (failed) wrap.append(errorCard(failed + ' 个版本读取失败。以下仅列出读取成功的工单，总数未知。', () => route()));
   const unknownDue = facts.filter(item => item.due == null && !['delivered', 'non_delivery'].includes(item.semantic)).length;
   if (unknownDue) wrap.append(node('p', 'note', unknownDue + ' 张核心专业子单因计划、状态或来源问题无法判断到期，请在异常与审计核对。'));
 
-  const metrics = node('div', 'metrics');
+  const metrics = node('div', 'metrics action-workitem-metrics');
   metrics.append(
-    metricCard('高风险需求', failed ? '未知' : riskSummary.groups.filter(g=>g.level==='high').length, '按需求内最高已知风险统计'+(riskSummary.unknown?'；另有 '+riskSummary.unknown+' 张工单风险未知':''), 'red'),
-    metricCard('需关注需求', failed ? '未知' : riskSummary.groups.filter(g=>g.level==='watch').length, '不重复计入高风险需求；进度差额至少20个百分点', 'amber'),
-    metricCard('风险工单', failed ? '未知' : riskSummary.riskItems.length, '已知高风险与需关注核心专业子单'+(riskSummary.unknown?'；另有 '+riskSummary.unknown+' 张未知':''), 'blue'),
+    metricCard('高风险工单', failed ? '未知' : riskSummary.riskItems.filter(item=>item.risk.level==='high').length, '有效反馈表明存在风险的核心专业子单'+(riskSummary.unknown?'；另有 '+riskSummary.unknown+' 张工单风险未知':''), 'red'),
+    metricCard('需关注工单', failed ? '未知' : riskSummary.riskItems.filter(item=>item.risk.level==='watch').length, '不重复计入高风险工单；进度差额至少20个百分点'+(riskSummary.unknown?'；另有 '+riskSummary.unknown+' 张工单风险未知':''), 'amber'),
     metricCard('已逾期工单', failed || unknownDue ? '未知' : overdue.length, unknownDue ? '已知逾期 ' + overdue.length + ' 张；另 ' + unknownDue + ' 张到期未知' : '按已知计划与当前状态判断', 'red'),
     metricCard('三日内到期', failed || unknownDue ? '未知' : dueSoon.length, unknownDue ? '已知三日内到期 ' + dueSoon.length + ' 张；另 ' + unknownDue + ' 张到期未知' : '按公司工作日历计算', 'blue')
   );

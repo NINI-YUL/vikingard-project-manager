@@ -195,9 +195,17 @@ const calendarFixture = {
     await page.locator('.action-grid').waitFor();
     assert.equal(await page.locator('#tb-sync').isVisible(), false);
     assert.equal(await page.locator('#feedback-sync').isVisible(), false);
-    assert.equal(await metric(3).innerText(), '2');
-    assert.equal(await metric(4).innerText(), '1');
-    assert.deepEqual(await page.locator('.metrics .metric-value').allTextContents(),['1','1','2','2','1']);
+    assert.equal(await metric(2).innerText(), '2');
+    assert.equal(await metric(3).innerText(), '1');
+    assert.deepEqual(await page.locator('.metrics .metric-value').allTextContents(),['1','1','2','1']);
+    assert.deepEqual(await page.locator('.action-workitem-metrics .metric-label').allTextContents(),['高风险工单','需关注工单','已逾期工单','三日内到期']);
+    // Two risk levels under one requirement must each count their own workitems.
+    const previousParent=facts[5].parentSourceTaskId,previousRisk=facts[1].risk;
+    facts[5].parentSourceTaskId='root';facts[1].risk={level:'high'};
+    await page.reload();await page.locator('.action-grid').waitFor();
+    assert.deepEqual(await page.locator('.action-workitem-metrics .metric-value').allTextContents(),['2','1','2','1']);
+    facts[5].parentSourceTaskId=previousParent;facts[1].risk=previousRisk;
+    await page.reload();await page.locator('.action-grid').waitFor();
     assert.equal(await page.locator('.action-risk').count(),2);assert.equal(await page.locator('.action-risk[open]').count(),2);
     assert.equal(await page.locator('.action-risk-owner').count(),2,'same display names must not merge distinct people');
     assert.equal(await page.locator('.action-risk-owner .action-owner-signals').count(),2,'executor counts stay visible');
@@ -238,16 +246,21 @@ const calendarFixture = {
     }
     await page.locator('.action-risk > summary').first().click();assert.equal(await page.locator('.action-risk[open]').count(),1);
     await page.locator('.action-risk > summary').first().press('Enter');assert.equal(await page.locator('.action-risk[open]').count(),2);
+    const alignment=await page.evaluate(()=>{
+      const boxes=['.action-workitem-metrics > :first-child','.action-workitem-metrics > :nth-child(3)','.action-workitem-metrics > :last-child','.action-main','.action-side'].map(selector=>document.querySelector(selector).getBoundingClientRect());
+      return {left:Math.abs(boxes[0].left-boxes[3].left),mainRight:Math.abs(boxes[1].right-boxes[3].right),sideLeft:Math.abs(boxes[2].left-boxes[4].left),right:Math.abs(boxes[2].right-boxes[4].right)};
+    });
+    for(const [edge,difference] of Object.entries(alignment))assert.ok(difference<1,edge+' aligns with metric cards');
     await page.screenshot({ path: path.join(output, 'p09-aligned-desktop.png'), fullPage: true });
     await page.selectOption('#version-select', versionIds[0]);
-    await page.waitForFunction(() => document.querySelectorAll('.metric-value')[3].textContent === '1');
+    await page.waitForFunction(() => document.querySelectorAll('.metric-value')[2].textContent === '1');
     assert.match(page.url(), /action\?version=/);
     await page.locator('#function-summary').click();
     await page.getByLabel('UI图标', { exact: true }).check();
-    await page.waitForFunction(() => document.querySelectorAll('.metric-value')[3].textContent === '0');
-    assert.equal(await metric(4).innerText(), '1');
+    await page.waitForFunction(() => document.querySelectorAll('.metric-value')[2].textContent === '0');
+    assert.equal(await metric(3).innerText(), '1');
     await page.reload();
-    await page.waitForFunction(() => document.querySelectorAll('.metric-value')[3]?.textContent === '0');
+    await page.waitForFunction(() => document.querySelectorAll('.metric-value')[2]?.textContent === '0');
     assert.equal(await page.getByLabel('UI图标', { exact: true }).isChecked(), true);
     await page.getByRole('link', { name: '数据待处理', exact: true }).click();
     await page.getByRole('region', { name: '数据待处理汇总' }).waitFor();
@@ -255,7 +268,7 @@ const calendarFixture = {
     assert.match(await page.locator('#view').innerText(), /工单结构异常/);
     await page.getByRole('link', { name: '风险与到期', exact: true }).click();
     await page.locator('.action-grid').waitFor();
-    assert.equal(await metric(3).innerText(), '0');
+    assert.equal(await metric(2).innerText(), '0');
 
     await page.getByRole('link', { name: '版本', exact: true }).click();
     await page.locator('.version-workspace').waitFor();
@@ -710,7 +723,7 @@ const calendarFixture = {
     });
     await page.goto(origin + '/?scenario=failure#/action');
     await page.locator('.action-grid').waitFor();
-    assert.equal(await metric(3).innerText(), '未知');
+    assert.equal(await metric(2).innerText(), '未知');
     assert.match(await page.locator('#view').innerText(), /仅列出读取成功的工单/);
     await page.route('**/api/management/versions/*', async route => {
       const data = management(0);
@@ -720,7 +733,7 @@ const calendarFixture = {
     });
     await page.goto(origin + '/?scenario=missing-plan#/action');
     await page.locator('.action-grid').waitFor();
-    assert.equal(await metric(3).innerText(), '未知');
+    assert.equal(await metric(2).innerText(), '未知');
     assert.match(await page.locator('#view').innerText(), /已知逾期 1 张；另 1 张到期未知/);
     assert.match(await page.locator('#view').innerText(), /无法判断到期/);
     await page.route('**/api/me', route => {
