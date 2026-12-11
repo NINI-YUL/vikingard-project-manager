@@ -30,6 +30,31 @@ export function workingDays(start,end,calendar={}){return dateRange(start,end).f
 export function calendarHours(start,end,calendar={}){if(!start||!end)return 0;const from=new Date(start),to=new Date(end);if(!Number.isFinite(from.getTime())||!Number.isFinite(to.getTime())||to<from)throw new Error('时长范围不合法');let ms=0;for(const day of dateRange(dayOf(from),dayOf(to))){for(const interval of calendarEntry(day,calendar).intervals){const a=Math.max(from.getTime(),localTime(day,interval.start).getTime()),b=Math.min(to.getTime(),localTime(day,interval.end).getTime());if(b>a)ms+=b-a;}}return ms/3600000;}
 export function durationDays(hours){if(hours<0)throw new Error('时长不能为负数');if(hours===0)return 0;return Math.ceil((hours/7.5)*10-1e-9)/10;}
 export function collectionDue(at,schedules,calendar={}){const day=dayOf(at);if(!day||!workingDay(day,calendar))return false;const n=new Date(day+'T00:00:00Z').getUTCDay()||7;const time=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(at));return schedules.some(s=>s.day===n&&s.time===time);}
+export function nextCollectionAt(at,schedules,calendar={}){
+  try{
+    validateRules({schedules},'system');
+    const now=at==null?NaN:new Date(at).getTime(),today=dayOf(at);
+    if(!Number.isFinite(now)||!validDay(today)||!calendar||typeof calendar!=='object'||Array.isArray(calendar))return null;
+    const weekday=new Date(today+'T00:00:00Z').getUTCDay()||7,candidates=[];
+    for(const point of schedules){
+      if(point.day<=5){
+        const day=new Date(today+'T00:00:00Z');day.setUTCDate(day.getUTCDate()+(point.day-weekday+7)%7);
+        if(localTime(day.toISOString().slice(0,10),point.time).getTime()<=now)day.setUTCDate(day.getUTCDate()+7);
+        while(validDay(day.toISOString().slice(0,10))){
+          const key=day.toISOString().slice(0,10);
+          if(workingDay(key,calendar)){candidates.push(localTime(key,point.time).getTime());break;}
+          day.setUTCDate(day.getUTCDate()+7);
+        }
+      }else{
+        for(const key of Object.keys(calendar).filter(key=>validDay(key)&&key>=today).sort()){
+          if((new Date(key+'T00:00:00Z').getUTCDay()||7)!==point.day||!workingDay(key,calendar))continue;
+          const stamp=localTime(key,point.time).getTime();if(stamp>now){candidates.push(stamp);break;}
+        }
+      }
+    }
+    return candidates.length?new Date(Math.min(...candidates)).toISOString():null;
+  }catch{return null;}
+}
 export const terminal=semantic=>semantic==='delivered'||semantic==='non_delivery';
 export function objectKind(item,bySource){
   const parent=bySource.get(item.parent_source_task_id);

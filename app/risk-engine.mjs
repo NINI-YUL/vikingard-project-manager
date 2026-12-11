@@ -14,12 +14,21 @@ export function plannedProgress(start,end,at,calendar={}) {
   } catch { return null; }
 }
 
+export function isBeforePlannedStart(item,now=new Date()) {
+  if(item.semantic!=='not_started'||!item.plannedStartAt)return false;
+  const startDay=dayOf(item.plannedStartAt),currentDay=dayOf(now);
+  return Boolean(startDay&&currentDay&&currentDay<startDay);
+}
+
 export function feedbackRisk(item,feedback,calendar={},now=new Date()) {
   const unknown=reason=>({level:'unknown',reason,feedback:null});
   if(item.kind!=='professional')return null;
   if(item.sourcePresence!=='current'||!item.semantic||item.feedbackEligible===false)return unknown('来源、结构、职能或状态映射待核对');
   if(terminal(item.semantic))return {level:'normal',reason:'工单已结束，无当前反馈风险',feedback:null};
-  if(feedback?.state!=='valid')return unknown(feedback?.state==='review'?'反馈冲突待复核':'尚无通过当前资格校验的有效反馈');
+  if(feedback?.state!=='valid') {
+    if((!feedback||feedback.state==='unknown'&&!feedback.submitted_at)&&!feedback?.has_submission&&item.feedbackDeferralAllowed!==false&&isBeforePlannedStart(item,now)&&plannedProgress(item.plannedStartAt,item.plannedDueAt,now,calendar)!==null)return {level:'pending',reason:'尚未到计划开始时间，暂不进入反馈风险判断',feedback:null};
+    return unknown(feedback?.state==='review'?'反馈冲突待复核':'尚无通过当前资格校验的有效反馈');
+  }
   const submittedAt=feedback.submitted_at,progress=feedback.progress_percent;
   if(submittedAt==null||!Number.isFinite(new Date(submittedAt).getTime())||new Date(submittedAt)>now||!Number.isInteger(progress)||progress<0||progress>100||!['进度正常','存在风险'].includes(feedback.situation))return unknown('反馈内容或提交时间不可判断');
   const plan=plannedProgress(item.plannedStartAt,item.plannedDueAt,submittedAt,calendar);
@@ -33,7 +42,7 @@ export function feedbackRisk(item,feedback,calendar={},now=new Date()) {
 
 export function summarizeRisk(items) {
   const counts={high:0,watch:0,normal:0,unknown:0};
-  for(const item of items)counts[item.risk?.level??'unknown']++;
-  const level=counts.high?'high':counts.watch?'watch':counts.unknown||!items.length?'unknown':'normal';
+  for(const item of items){const level=item.risk?.level??'unknown';counts[level]=(counts[level]??0)+1;}
+  const level=counts.high?'high':counts.watch?'watch':counts.unknown||!items.length?'unknown':counts.normal?'normal':counts.pending?'pending':'normal';
   return {level,...counts,total:items.length};
 }

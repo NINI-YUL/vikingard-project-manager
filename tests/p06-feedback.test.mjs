@@ -1,3 +1,5 @@
+import {nextCollectionAt} from '../app/management-engine.mjs';
+import {readProgressFeedback} from '../app/progress-feedback.mjs';
 import {managementResults} from '../app/management.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,6 +53,57 @@ test('P06 PostgreSQL formal ingestion, revisions, eligibility, atomic failure, r
   const ingest=async rows=>{records=rows;return refreshFeedback(pool,owner,{sourceId:registered.id,versionId:version.id,reason:'隔离读取'},source,async()=>structuredClone(records));};
   const current=async()=>{const data=await feedbackOverview(pool,owner,version.id);return data.items.find(i=>i.id===workId);};
   const count=async table=>(await pool.query('SELECT count(*)::int AS n FROM '+table)).rows[0].n;
+  await t.test('next collection uses inherited rules and calendars, stays read-only and never schedules notifications',async()=>{
+    const rootId=(await pool.query('SELECT id FROM work_items WHERE source_task_id=$1',[root])).rows[0].id;
+    const original=(await pool.query('SELECT * FROM management_rules')).rows;
+    const at=new Date(),read=()=>readProgressFeedback(pool,viewer,{corpId:'fake',versionId:version.id},at);
+    const notices=await count('notification_jobs'),audits=await count('audit_events');let holiday=null;
+    try{
+      const layers=[['system','system',[{day:2,time:'10:00'}]],['version',version.id,[{day:4,time:'16:00'}]],['requirement',rootId,[{day:5,time:'09:00'}]]];
+      for(const [scope,key,schedules] of layers){
+        await pool.query('INSERT INTO management_rules(scope,scope_key,values) VALUES($1,$2,$3) ON CONFLICT(scope,scope_key) DO UPDATE SET values=management_rules.values||EXCLUDED.values',[scope,key,{schedules}]);
+        const item=(await read()).items.find(i=>i.workItemId===workId);
+        assert.equal(item.collectionStatus,'需要采集');assert.equal(item.nextCollection.ruleSource,scope);
+        assert.equal(item.nextCollection.at,nextCollectionAt(at,schedules));
+        assert.deepEqual(item.nextCollection.schedules,schedules);
+      }
+      const item=(await read()).items.find(i=>i.workItemId===workId);holiday=item.nextCollection.at.slice(0,10);
+      assert.equal((await pool.query('SELECT 1 FROM calendar_days WHERE day=$1',[holiday])).rowCount,0);
+      await pool.query('INSERT INTO calendar_days(day,working) VALUES($1,false)',[holiday]);
+      const skipped=(await read()).items.find(i=>i.workItemId===workId).nextCollection;
+      assert.equal(skipped.at,nextCollectionAt(at,layers[2][2],{[holiday]:false}));
+      assert.notEqual(skipped.at,item.nextCollection.at);
+      assert.equal(await count('notification_jobs'),notices);assert.equal(await count('audit_events'),audits);
+    }finally{
+      await pool.query('DELETE FROM management_rules');
+      for(const rule of original)await pool.query('INSERT INTO management_rules(scope,scope_key,values) VALUES($1,$2,$3)',[rule.scope,rule.scope_key,rule.values]);
+      if(holiday)await pool.query('DELETE FROM calendar_days WHERE day=$1',[holiday]);
+    }
+  });
+  await t.test('future work is deferred consistently in management and feedback without hiding data issues',async()=>{
+    const original=(await pool.query('SELECT planned_start_at,planned_due_at FROM work_items WHERE id=$1',[workId])).rows[0];
+    const start=new Date(Date.now()+7*86400000),end=new Date(Date.now()+14*86400000);
+    const read=()=>readProgressFeedback(pool,viewer,{corpId:'fake',versionId:version.id});
+    try{
+      await pool.query("UPDATE status_mappings SET semantic='not_started' WHERE source_project_id=$1 AND status_id='active'",[projectId]);
+      await pool.query('UPDATE work_items SET planned_start_at=$2,planned_due_at=$3 WHERE id=$1',[workId,start,end]);
+      const management=await managementResults(pool,version.id);
+      assert.equal(management.items.find(i=>i.id===workId).risk.level,'pending');
+      assert.equal(management.risk.unknown,0);
+      const deferred=(await read()).items.find(i=>i.workItemId===workId);
+      assert.equal(deferred.collectionStatus,'待开始');assert.equal(deferred.riskLevel,'待开始');
+      await pool.query('UPDATE work_items SET planned_due_at=NULL WHERE id=$1',[workId]);
+      assert.equal((await managementResults(pool,version.id)).items.find(i=>i.id===workId).risk.level,'unknown');
+      await pool.query('UPDATE work_items SET planned_due_at=$2 WHERE id=$1',[workId,end]);
+      await pool.query('UPDATE executor_identity_mappings SET enabled=false WHERE source_project_id=$1',[projectId]);
+      assert.equal((await managementResults(pool,version.id)).items.find(i=>i.id===workId).risk.level,'unknown');
+      assert.equal((await read()).items.find(i=>i.workItemId===workId).collectionStatus,'暂无法采集');
+    }finally{
+      await pool.query('UPDATE executor_identity_mappings SET enabled=true WHERE source_project_id=$1',[projectId]);
+      await pool.query("UPDATE status_mappings SET semantic='developing' WHERE source_project_id=$1 AND status_id='active'",[projectId]);
+      await pool.query('UPDATE work_items SET planned_start_at=$2,planned_due_at=$3 WHERE id=$1',[workId,original.planned_start_at,original.planned_due_at]);
+    }
+  });
   await t.test('tracking boundary, integer bounds, creator and submitter both required',async()=>{
     await ingest([raw('old',90,baseTime-200000),raw('fraction',12.5),raw('wrong-number',30,baseTime,{'TB工单id':'wrong'}),raw('wrong-title',40,baseTime,{'任务':'wrong'}),{...raw('wrong-creator',50),createdBy:{unionId:'owner'}},raw('wrong-submitter',60,baseTime,{'提交人':{unionId:'owner'}})]);
     assert.equal((await current()).progressPercent,null);assert.equal(await count('valid_feedback_history'),0);assert.equal(await count('feedback_records'),6);
@@ -66,6 +119,18 @@ test('P06 PostgreSQL formal ingestion, revisions, eligibility, atomic failure, r
     assert.equal(await count('feedback_validations'),validationsBefore,'management reads must not revalidate/write feedback');
     assert.equal(await count('valid_feedback_history'),2);
     const before=await count('feedback_revisions');await ingest([first,second,raw('bad',99,baseTime+2000,{'任务':'wrong'})]);assert.equal(await count('feedback_revisions'),before);assert.equal(await count('valid_feedback_history'),2);
+  });
+  await t.test('shared progress feedback read keeps adopted/latest apart, is scoped and writes nothing',async()=>{
+    const before=await count('feedback_validations'),audits=await count('audit_events');
+    const read=options=>readProgressFeedback(pool,viewer,{corpId:'fake',versionId:version.id,...options});
+    const data=await read(),row=data.items.find(i=>i.workItemId===workId);
+    assert.equal(row.collectionStatus,'需要采集');assert.equal(row.latestValidFeedback.progressPercent,70);assert.equal(row.latestSubmission.adopted,false);assert.equal(row.submissionValidationResult,'校验未通过');assert.equal(row.riskLevel,'需关注');assert.equal(row.primaryUnknownCategory,null);
+    const history=await read({workItemId:workId});assert.equal(history.history.length,2);assert.ok(history.unadopted.length>=1);assert.equal(history.latestValidFeedback.progressPercent,70);assert.equal(history.latestSubmission.id,row.latestSubmission.id);
+    assert.equal(await count('feedback_validations'),before);assert.equal(await count('audit_events'),audits);assert.doesNotMatch(JSON.stringify(data),/union_id|unionId|raw_source|form_url/);
+    await assert.rejects(readProgressFeedback(pool,viewer,{corpId:'other',versionId:version.id}),{status:404});await assert.rejects(read({workItemId:randomUUID()}),{status:404});
+    await pool.query('UPDATE work_items SET planned_start_at=NULL WHERE id=$1',[workId]);
+    const unknown=(await read()).items.find(i=>i.workItemId===workId);assert.equal(unknown.riskLevel,'未知');assert.equal(unknown.primaryUnknownCategory,'config_or_data');assert.equal(unknown.latestValidFeedback.progressPercent,70);
+    await pool.query("UPDATE work_items SET planned_start_at='2026-11-02' WHERE id=$1",[workId]);
   });
   await t.test('current values refresh in one statement and recreate missing unknown rows',async()=>{
     const values=async client=>(await client.query('SELECT work_item_id,history_id,state,reasons FROM current_feedback ORDER BY work_item_id')).rows;
@@ -84,6 +149,12 @@ test('P06 PostgreSQL formal ingestion, revisions, eligibility, atomic failure, r
     await ingest([first,second]);assert.equal((await current()).progressPercent,70);
     await ingest([first,{...second,createdTime:baseTime+50000}]);assert.equal((await current()).progressPercent,20);
     await ingest([first,second]);assert.equal((await current()).progressPercent,70);
+  });
+  await t.test('read-only record drawer follows current source revision after A-B-A edits',async()=>{
+    const history=await readProgressFeedback(pool,viewer,{corpId:'fake',versionId:version.id,workItemId:workId});
+    const latest=(await pool.query('SELECT latest_revision_id FROM feedback_records WHERE source_record_id=$1',[history.latestSubmission.sourceRecordId])).rows[0].latest_revision_id;
+    assert.equal(history.latestSubmission.id,latest);assert.equal(history.latestValidFeedback.progressPercent,70);
+    await assert.rejects(readProgressFeedback(pool,{...people.worker,role:'viewer'},{corpId:'fake',versionId:version.id}),{status:403});
   });
   await t.test('equal-time conflict preserves last still valid determination and survives restart/read replays',async()=>{
     const tie=raw('tie',90,second.createdTime);await ingest([first,second,tie]);assert.equal((await current()).state,'review');assert.equal((await current()).progressPercent,70);
@@ -155,6 +226,11 @@ test('P06 PostgreSQL formal ingestion, revisions, eligibility, atomic failure, r
     const view=await establishSession(pool,{corpId:'fake',unionId:'viewer'}),own=await establishSession(pool,{corpId:'fake',unionId:'owner'});view.csrf=(await authenticate(pool,view.token)).csrf;own.csrf=(await authenticate(pool,own.token)).csrf;
     const request=(path,session,method='GET',body,csrf=true)=>fetch(config.origin+path,{method,headers:{...(session?{cookie:'vpm_session='+session.token}:{}),...(method==='POST'?{'Content-Type':'application/json',Origin:config.origin,'x-csrf-token':csrf?session.csrf:''}:{})},...(body?{body:JSON.stringify(body)}:{})});
     assert.equal((await request('/api/feedback/versions/'+version.id)).status,401);
+    assert.equal((await request('/api/progress-feedback/'+version.id)).status,401);
+    assert.equal((await request('/api/progress-feedback/'+version.id,view)).status,200);
+    assert.equal((await request('/api/progress-feedback/'+version.id+'/items/'+workId,view)).status,200);
+    assert.equal((await request('/api/progress-feedback/'+version.id+'/items/'+randomUUID(),view)).status,404);
+    assert.equal((await request('/api/progress-feedback/'+version.id,view,'POST',{})).status,404);
     const response=await request('/api/feedback/versions/'+version.id,view);assert.equal(response.status,200);assert.equal('people' in await response.json(),false);
     assert.equal((await request('/api/feedback/read',view,'POST',{})).status,403);assert.equal((await request('/api/feedback/configure',view,'POST',{})).status,403);assert.equal((await request('/api/feedback/read',own,'POST',{},false)).status,403);
     assert.equal((await request('/api/feedback/read',own,'POST',{sourceId:registered.id,versionId:version.id,reason:'伪造原始反馈',records:[]})).status,400);

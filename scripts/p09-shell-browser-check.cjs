@@ -118,7 +118,8 @@ const calendarFixture = {
       assert.equal(route.request().method(), 'GET');
       const url = new URL(route.request().url());
       let data;
-      if (url.pathname === '/api/me') data = { id: 'test', displayName: '测试用户', role: 'viewer' };
+      if (url.pathname.startsWith('/api/progress-feedback/')) data = {items:[],unknownCount:0};
+      else if (url.pathname === '/api/me') data = { id: 'test', displayName: '测试用户', role: 'viewer' };
       else if (url.pathname === '/api/versions') data = versions;
       else if(url.pathname==='/api/version-lifecycle')data={closures:[],events:[]};
       else if (url.pathname === '/api/anomalies') data = anomalyFixture(url.searchParams.get('version'));

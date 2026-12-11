@@ -1,3 +1,4 @@
+import {readProgressFeedback} from './progress-feedback.mjs';
 import {enqueueTbSync,readTbSync,retryTbSync} from './tb-sync-jobs.mjs';
 import {readAnomalies,refreshAnomalies} from './anomalies.mjs';
 import {readPersonnel,setPersonnelPosition} from './personnel.mjs';
@@ -22,6 +23,8 @@ assets.set('/management-forms.html', ['text/html; charset=utf-8', 'management-fo
 for (const weight of [400, 500, 600, 700]) {
   assets.set(`/assets/jakarta-${weight}.ttf`, ['font/ttf', `assets/jakarta-${weight}.ttf`]);
 }
+assets.set('/progress-feedback-ui.js',['text/javascript; charset=utf-8','progress-feedback-ui.js']);
+assets.set('/progress-feedback.css',['text/css; charset=utf-8','progress-feedback.css']);
 function cookies(req) {
   const result = {};
   for (const item of (req.headers.cookie ?? '').split(';')) {
@@ -105,6 +108,8 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         const sourceIds=Array.isArray(input.sourceIds)?input.sourceIds:[input.sourceId];
         return reply(200,await refreshFeedbackBatch(pool,actor,{sourceIds,versionId:input.versionId,reason:input.reason},source,feedbackReader??createFeedbackReader(config)));
       }
+      const progressFeedback=path.match(/^\/api\/progress-feedback\/([0-9a-f-]{36})(?:\/items\/([0-9a-f-]{36}))?$/i);
+      if(req.method==='GET'&&progressFeedback)return reply(200,await readProgressFeedback(pool,actor,{corpId:config.dingtalk.corpId,versionId:progressFeedback[1],workItemId:progressFeedback[2]||null}));
       const personnel=path.match(/^\/api\/personnel(?:\/([0-9a-f-]{36})(\/history)?)?$/i);
       if(req.method==='GET'&&personnel)return reply(200,await readPersonnel(pool,actor,{corpId:config.dingtalk.corpId,versionId:url.searchParams.get('version')||null,personId:personnel[1]??null,history:Boolean(personnel[2]),offset:Number(url.searchParams.get('offset')??0)}));
       if(req.method==='GET'&&path==='/api/management')return reply(200,await managementCatalog(pool));
