@@ -127,3 +127,12 @@ node docs/prototypes/total-prototype-v2/verify-progress-feedback.cjs
 2026-12-11 用户确认延后单工单“推送反馈问卷”，在接通真实钉钉发送时一并实现，先验证真实发送与手动入口，再接入自动推送。完整需求及验收记录在 GitHub Issue #34：https://github.com/NINI-YUL/vikingard-project-manager/issues/34 。当前不增加空发送按钮、不执行真实推送。
 
 本次独立完成“下一次采集时间”表头问号删除，保留点击时间查看规则和键盘操作；同步开发与本机运行文件，不需要重启服务。
+
+
+## 提交前集成验证
+
+2026-12-11 用户授权提交、推送并合并。集成 origin/main 的 4f311db 历史查询及完结记录分页后，保留进度反馈和历史查询各自的前端入口、后端路由。P09 浏览器用例补齐版本生命周期接口的空分页数据，未修改产品行为。
+
+完整串行测试：`node --test --test-concurrency=1 tests/*.test.mjs scripts/*.test.mjs`，232 项通过，0 失败、0 跳过；使用隔离测试配置。`node scripts/progress-feedback-browser-check.cjs` 与 `node scripts/p09-shell-browser-check.cjs` 均通过，覆盖新功能及原有导航、权限、配置、任务详情与移动端回归。`git diff --check` 通过。
+
+本次交付不包含截图、测试产物、部署备份；不执行数据库迁移、服务重启、真实 TB 同步、问卷发送或版本状态操作。手动推送反馈问卷继续由 Issue #34 跟踪，当前不关闭。

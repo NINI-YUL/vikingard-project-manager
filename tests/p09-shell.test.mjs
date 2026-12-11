@@ -340,3 +340,13 @@ test('history archive adjustment names both outcomes clearly',()=>{
  const styles=readFileSync(new URL('../app/public/shell.css',import.meta.url),'utf8');
  assert.match(styles,/aria-label="完结版本"\] td:nth-child\(4\) \.button \{ margin-left:18px; \}/);
 });
+
+test('historical timeline actual labels use frozen dates and duration without delivery state', () => {
+ const actual={start:'2026-12-01T16:00:00Z',end:'2026-12-04T08:00:00Z',workingDays:3,state:'done',ended:true,completed:true};
+ assert.equal(timelineActualText(actual,{historical:true}),'实：12.02 - 12.04 · 3个工作日');
+ assert.equal(timelineActualText({...actual,end:null,workingDays:null},{historical:true}),'实：12.02 - 未知 · 不可计算');
+ assert.equal(timelineActualText({end:actual.end},{historical:true}),'实：未知 - 12.04 · 不可计算');
+ assert.equal(timelineActualText({},{historical:true}),'实：未知 - 未知 · 不可计算');
+ assert.equal(timelineActualText({...actual,workingDays:0},{historical:true}),'实：12.02 - 12.04 · 0个工作日');
+ assert.equal(timelineActualText(actual),'实：12.02 - 12.04 · 已完成 3 个工作日');
+});
