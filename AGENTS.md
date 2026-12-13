@@ -8,6 +8,10 @@
 4. 当前进度和验证状态；
 5. 未完成事项、已知风险和已排除的错误路径。
 
+## 批次交付与交接
+
+每批任务交付或交接前，必须读取 `docs/product/first-release-data-access-and-development-plan-20261112.md` 第 9 节，并在交付回复中主动提供下一批可直接复制的新会话交接提示词。
+
 ## Agent skills
 
 ### Issue tracker
