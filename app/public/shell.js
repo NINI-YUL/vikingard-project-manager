@@ -89,6 +89,7 @@ function emptyCard(message) {
 function setTitle(title, sub) {
   $('page-title').textContent = title;
   $('page-sub').textContent = sub;
+  $('page-sub').hidden = !sub;
 }
 
 function showMessage(text, kind = 'info') {
@@ -829,7 +830,7 @@ async function dataTabNode(contexts, versionId = null) {
 }
 
 async function renderAction(current, view) {
-  setTitle('行动中心', '全部活跃版本 · 两个页签分别处理交付事项与数据事项');
+  setTitle('行动中心', '');
 
   const allContexts = await loadVersionContexts();
   updateAnomalyBadge(allContexts);
@@ -869,8 +870,8 @@ async function renderAction(current, view) {
 
   const metrics = node('div', 'metrics action-workitem-metrics');
   metrics.append(
-    metricCard('高风险工单', failed ? '未知' : riskSummary.riskItems.filter(item=>item.risk.level==='high').length, '有效反馈表明存在风险的核心专业子单'+(riskSummary.unknown?'；另有 '+riskSummary.unknown+' 张工单风险未知':''), 'red'),
-    metricCard('需关注工单', failed ? '未知' : riskSummary.riskItems.filter(item=>item.risk.level==='watch').length, '不重复计入高风险工单；进度差额至少20个百分点'+(riskSummary.unknown?'；另有 '+riskSummary.unknown+' 张工单风险未知':''), 'amber'),
+    metricCard('高风险工单', failed ? '未知' : riskSummary.riskItems.filter(item=>item.risk.level==='high').length, '依据人工反馈中存在风险统计'+(riskSummary.unknown?'（'+riskSummary.unknown+'个工单风险未知）':''), 'red'),
+    metricCard('需关注工单', failed ? '未知' : riskSummary.riskItems.filter(item=>item.risk.level==='watch').length, '依据时间进度-人工反馈进度>20%统计'+(riskSummary.unknown?'（'+riskSummary.unknown+'个工单风险未知）':''), 'amber'),
     metricCard('已逾期工单', failed || unknownDue ? '未知' : overdue.length, unknownDue ? '已知逾期 ' + overdue.length + ' 张；另 ' + unknownDue + ' 张到期未知' : '按已知计划与当前状态判断', 'red'),
     metricCard('三日内到期', failed || unknownDue ? '未知' : dueSoon.length, unknownDue ? '已知三日内到期 ' + dueSoon.length + ' 张；另 ' + unknownDue + ' 张到期未知' : '按公司工作日历计算', 'blue')
   );
@@ -954,16 +955,16 @@ async function renderAction(current, view) {
     }
     timeline.append(group);
   }
-  if (!dueSoon.length) timeline.append(emptyCard(failed ? '到期信息读取不完整。' : unknownDue ? '可判断的工单中暂无三日内到期，其余工单到期未知。' : '当前范围暂无三日内到期核心专业子单。'));
+  if (!dueSoon.length) timeline.append(emptyCard(failed ? '到期信息读取不完整。' : unknownDue ? '可判断的工单中暂无三日内到期，其余工单到期未知。' : '暂无三日内到期核心子单'));
   dueCard.append(timeline);
-  const executors = section('风险工单执行人');executors.classList.add('action-risk-section');
+  const executors = section('风险工单负责人');executors.classList.add('action-risk-section');
   for(const owner of riskSummary.owners){
     const card=node('div','action-risk-owner'),head=node('div','owner-summary');
     head.append(node('span',null,owner.name));
     const signals=node('div','action-owner-signals');for(const [label,count,tone] of [['风险',owner.items.length,'amber'],['逾期',owner.all.filter(i=>i.due?.overdue).length,'red'],['三日内',owner.all.filter(i=>i.due?.dueSoon).length,'blue']])signals.append(node('span','pill '+tone,count+' '+label));
     card.append(head,signals);executors.append(card);
   }
-  if(!riskSummary.owners.length)executors.append(emptyCard(failed?'执行人风险信息读取不完整。':'当前已知范围没有风险工单执行人。'));
+  if(!riskSummary.owners.length)executors.append(emptyCard(failed?'执行人风险信息读取不完整。':'暂无已知风险工单负责人'));
   side.append(dueCard, executors);
   grid.append(main, side);
   wrap.append(grid);
