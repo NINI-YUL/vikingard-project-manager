@@ -200,6 +200,10 @@ const calendarFixture = {
     assert.equal(await metric(3).innerText(), '1');
     assert.deepEqual(await page.locator('.metrics .metric-value').allTextContents(),['1','1','2','1']);
     assert.deepEqual(await page.locator('.action-workitem-metrics .metric-label').allTextContents(),['高风险工单','需关注工单','已逾期工单','三日内到期']);
+    assert.equal(await page.locator('#page-sub').isVisible(),false);
+    assert.deepEqual(await page.locator('.action-workitem-metrics .metric-detail').allTextContents().then(values=>values.slice(0,2)),['依据人工反馈中存在风险统计（1个工单风险未知）','依据时间进度-人工反馈进度>20%统计（1个工单风险未知）']);
+    assert.equal(await page.getByRole('heading',{name:'风险工单负责人',exact:true}).count(),1);
+    assert.doesNotMatch(await page.locator('.action-main').innerText(),/保留有效反馈与提交时间|暂不自动判断本轮未反馈/);
     // Two risk levels under one requirement must each count their own workitems.
     const previousParent=facts[5].parentSourceTaskId,previousRisk=facts[1].risk;
     facts[5].parentSourceTaskId='root';facts[1].risk={level:'high'};
