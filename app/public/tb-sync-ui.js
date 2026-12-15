@@ -3,14 +3,21 @@ export function setupTbSyncProgress({api,node,button,host,control,versionSelect,
  const controls=node('div','tb-sync-controls');control.before(controls);controls.append(control);
  const toggle=button('展开同步进度',()=>{collapsed=!collapsed;updateVisibility();},'tb-sync-toggle');
  toggle.setAttribute('data-sync-toggle','');toggle.setAttribute('aria-controls','tb-sync-progress');controls.append(toggle);panel.id='tb-sync-progress';
- let jobs=[],timer,busy=false,stopped=false,lastSignature='',revision=0,collapsed=true;
- function updateVisibility(){panel.hidden=collapsed;toggle.textContent=collapsed?'展开同步进度':'收起同步进度';toggle.setAttribute('aria-expanded',String(!collapsed));}
- updateVisibility();
+ let jobs=[],timer,busy=false,stopped=false,loaded=false,readFailed=false,revision=0,collapsed=true;
+ function updateVisibility(available=!toggle.hidden){toggle.hidden=!available;panel.hidden=collapsed||!available;toggle.textContent=collapsed?'展开同步进度':'收起同步进度';toggle.setAttribute('aria-expanded',String(!panel.hidden));}
+ updateVisibility(false);
  const active=j=>['queued','current','history'].includes(j.status);
- const selected=()=>jobs.filter(j=>!versionSelect.value||j.managed_version_id===versionSelect.value);
+ const scoped=()=>{
+  const ids=new Set(Array.from(versionSelect.options,o=>o.value));
+  return jobs.filter(j=>j.status!=='cancelled'&&ids.has(j.managed_version_id));
+ };
+ const signature=list=>JSON.stringify(list.map(j=>[j.id,j.current_status,j.completed,j.failed,j.status]));
  function render(){
+  if(readFailed)return;
   const focused=panel.contains(document.activeElement)?{toggle:document.activeElement.hasAttribute('data-sync-toggle'),text:document.activeElement.textContent,job:document.activeElement.closest('[data-job]')?.dataset.job}:null;
-  panel.replaceChildren();const visible=selected();updateVisibility();if(!visible.length){panel.append(node('p','note','暂无同步进度'));control.disabled=busy;control.textContent='获取最新TB';return;}
+  panel.replaceChildren();const visible=scoped().filter(j=>!versionSelect.value||j.managed_version_id===versionSelect.value);
+  updateVisibility(visible.length>0);
+  if(!visible.length){control.disabled=busy;control.textContent='获取最新TB';return;}
   const details=node('div','tb-sync-progress-details');details.id='tb-sync-progress-details';
   const summary=visible.some(active)?'同步中':visible.some(j=>j.status==='failed')?'同步未完成':visible.every(j=>j.status==='completed')?'获取完成':'已停止';
   const head=node('div','tb-sync-progress-head');head.append(node('strong',null,'TB 同步进度'),node('span',null,summary),button('刷新进度',()=>poll(true),'button small'));panel.append(head,details);
@@ -32,13 +39,14 @@ export function setupTbSyncProgress({api,node,button,host,control,versionSelect,
  }
  async function poll(force=false){
   clearTimeout(timer);if(stopped)return;const request=++revision;
-  try{const data=await api('/api/tb-sync');if(request!==revision)return;const signature=JSON.stringify(data.jobs.map(j=>[j.id,j.current_status,j.completed,j.failed,j.status]));
-   const changed=lastSignature&&signature!==lastSignature;jobs=data.jobs;render();
-   if(changed&&jobs.length&&jobs.every(j=>j.status==='completed')){await onDataChanged({automatic:true});showMessage('当前工单数据和历史动态均已同步，获取完成。','success');}
-   lastSignature=signature;
-  }catch(e){if(request!==revision)return;updateVisibility();panel.replaceChildren(node('p','error-box','同步进度读取失败：'+e.message+'；任务不会因此取消。'),button('重试读取进度',()=>poll(true),'button small'));if(e.status===401){stopped=true;control.disabled=true;}}
-  finally{if(!stopped&&request===revision)timer=setTimeout(()=>poll(),jobs.some(active)?3000:15000);}
+  try{const data=await api('/api/tb-sync');if(request!==revision)return;
+   const previous=scoped();jobs=data.jobs;const current=scoped();
+   const changed=loaded&&signature(previous)!==signature(current);loaded=true;readFailed=false;render();
+   if(changed&&current.length&&current.every(j=>j.status==='completed')){await onDataChanged({automatic:true});showMessage('当前工单数据和历史动态均已同步，获取完成。','success');}
+  }catch(e){if(request!==revision)return;readFailed=true;updateVisibility(true);panel.replaceChildren(node('p','error-box','同步进度读取失败：'+e.message+'；任务不会因此取消。'),button('重试读取进度',()=>poll(true),'button small'));if(e.status===401){stopped=true;control.disabled=true;}}
+  finally{if(!stopped&&request===revision)timer=setTimeout(()=>poll(),scoped().some(active)?3000:15000);}
  }
  versionSelect.addEventListener('change',render);
+ new MutationObserver(render).observe(versionSelect,{childList:true});
  return {refresh:poll,async start(versionIds){busy=true;control.disabled=true;try{await api('/api/tb-sync',{method:'POST',body:{versionIds}});showMessage('已安排同步；可展开同步进度查看当前数据和历史动态。','info');}catch(e){showMessage('同步请求结果待核对：'+e.message+'。先查看进度，避免重复操作。','error');}finally{busy=false;await poll(true);}}};
 }
