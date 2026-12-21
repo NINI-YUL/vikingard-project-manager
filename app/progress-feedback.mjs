@@ -57,7 +57,14 @@ export async function readProgressFeedback(pool,actor,{corpId,versionId,workItem
   if(!uuid(versionId)||(workItemId&&!uuid(workItemId)))throw new Denied(400,'反馈查询对象不合法');
   return transaction(pool,async client=>{
     await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    return progressFeedbackFromClient(client,actor,{corpId,versionId,workItemId},now);
+  });
+}
+
+// Notification writers reuse this projection under the permission and version locks.
+export async function progressFeedbackFromClient(client,actor,{corpId,versionId,workItemId=null},now=new Date()) {
     await requireCurrentRole(client,actor.id,'viewer',false);
+    const currentRole=(await client.query('SELECT role FROM access_grants WHERE person_id=$1',[actor.id])).rows[0]?.role;
     const version=(await client.query("SELECT v.*,p.corp_id,p.teambition_project_id,b.unique_id_prefix FROM managed_versions v JOIN source_projects p ON p.id=v.source_project_id LEFT JOIN source_bindings b ON b.source_project_id=p.id WHERE v.id=$1 AND p.corp_id=$2 AND v.lifecycle='enrolled' AND NOT v.resume_pending",[versionId,corpId])).rows[0];
     if(!version)throw new Denied(404,'当前可见活跃版本不存在');
     const management=await managementResultsFromClient(client,versionId,now,{includeActualTime:false});
@@ -85,9 +92,8 @@ export async function readProgressFeedback(pool,actor,{corpId,versionId,workItem
       const task=items.find(i=>i.id===fact.id),root=roots.find(r=>r.sourceTaskId===fact.parentSourceTaskId),mapping=mappings.find(m=>m.executor_source_id===task?.executor_source_id);
       const issues=feedbackTaskIssues({task,items,version,prefix:version.unique_id_prefix,mapping,periods,sync:{last_status:management.sourceSyncStatus},status:statuses.find(s=>s.status_id===task?.source_status_id)},now.getTime());
       if(!sources.some(s=>s.enabled))issues.push({code:'source',message:issueNames.source});
-      const row=feedbackRow({fact:{...fact,executorPersonId:mapping?.enabled&&mapping.active&&mapping.identity_enabled&&mapping.confirmed?mapping.person_id:null,executorName:mapping?.enabled&&mapping.active&&mapping.identity_enabled&&mapping.confirmed?mapping.display_name:null},task,root,version,issues,current:currents.find(c=>c.work_item_id===fact.id),valid:submissionView(validRows.find(r=>r.work_item_id===fact.id)),latest:submissionView(revisions.find(r=>r.work_item_id===fact.id)),canManage:['owner','admin'].includes(actor.role)});
-      return {...row,nextCollection:row.collectionStatus==='需要采集'?collectionTimes.get(root?.id)??{at:null,reason:'所属需求的采集规则待确认'}:null};
+      const row=feedbackRow({fact:{...fact,executorPersonId:mapping?.enabled&&mapping.active&&mapping.identity_enabled&&mapping.confirmed?mapping.person_id:null,executorName:mapping?.enabled&&mapping.active&&mapping.identity_enabled&&mapping.confirmed?mapping.display_name:null},task,root,version,issues,current:currents.find(c=>c.work_item_id===fact.id),valid:submissionView(validRows.find(r=>r.work_item_id===fact.id)),latest:submissionView(revisions.find(r=>r.work_item_id===fact.id)),canManage:['owner','admin'].includes(currentRole)});
+      return {...row,canPushQuestionnaire:['owner','admin'].includes(currentRole)&&row.collectionStatus==='需要采集',nextCollection:row.collectionStatus==='需要采集'?collectionTimes.get(root?.id)??{at:null,reason:'所属需求的采集规则待确认'}:null};
     });
     return {versionId,items:rows,unknownCount:rows.filter(r=>r.riskLevel==='未知'&&management.items.find(i=>i.id===r.workItemId)?.kind==='professional').length,calculatedAt:now};
-  });
 }

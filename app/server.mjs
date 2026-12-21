@@ -1,3 +1,5 @@
+import {previewQuestionnaire,sendQuestionnaire,reconcileQuestionnaire,confirmQuestionnaireResult,questionnaireRequestStatus} from './manual-notifications.mjs';
+import {createNotificationProvider} from './notification-provider.mjs';
 import {readProgressFeedback} from './progress-feedback.mjs';
 import {historicalTime} from './history-time.mjs';
 import {readHistory} from './history.mjs';
@@ -27,6 +29,7 @@ assets.set('/management-forms.html', ['text/html; charset=utf-8', 'management-fo
 for (const weight of [400, 500, 600, 700]) {
   assets.set(`/assets/jakarta-${weight}.ttf`, ['font/ttf', `assets/jakarta-${weight}.ttf`]);
 }
+assets.set('/questionnaire-ui.js',['text/javascript; charset=utf-8','questionnaire-ui.js']);
 assets.set('/progress-feedback-ui.js',['text/javascript; charset=utf-8','progress-feedback-ui.js']);
 assets.set('/progress-feedback.css',['text/css; charset=utf-8','progress-feedback.css']);
 function cookies(req) {
@@ -46,7 +49,8 @@ async function body(req,limit=8192) {
   try { const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') throw 0; return parsed; }
   catch { throw new Denied(400,'请求格式错误'); }
 }
-export function createApplication(pool,config,{ loginResolver, source, feedbackReader, syncProgress=false } = {}) {
+export function createApplication(pool,config,{ loginResolver, source, feedbackReader, notificationProvider, syncProgress=false } = {}) {
+  const notices=notificationProvider??createNotificationProvider(config);
   const handle = async (req,res) => {
     res.setHeader('Cache-Control','no-store');
     res.setHeader('Referrer-Policy','no-referrer');
@@ -101,6 +105,31 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
       }
       const feedbackTarget=path.match(/^\/api\/feedback\/versions\/([0-9a-f-]{36})$/i);
       if(req.method==='GET'&&feedbackTarget)return reply(200,await feedbackOverview(pool,actor,feedbackTarget[1],Number(url.searchParams.get('offset')??0)));
+      if(req.method==='POST'&&path==='/api/notifications/questionnaire/preview'){
+        requireRole(actor,'admin');const input=await body(req);
+        if(Object.keys(input).some(k=>!['versionId','workItemId'].includes(k)))throw new Denied(400,'通知预览字段不合法');
+        return reply(200,await previewQuestionnaire(pool,actor,{...input,corpId:config.dingtalk.corpId},notices));
+      }
+      if(req.method==='POST'&&path==='/api/notifications/questionnaire/send'){
+        requireRole(actor,'admin');const input=await body(req);
+        if(Object.keys(input).some(k=>k!=='confirmationId'))throw new Denied(400,'通知发送字段不合法');
+        return reply(200,await sendQuestionnaire(pool,actor,input,notices,config.dingtalk.corpId));
+      }
+      if(req.method==='POST'&&path==='/api/notifications/questionnaire/reconcile'){
+        requireRole(actor,'admin');const input=await body(req);
+        if(Object.keys(input).some(k=>k!=='jobId'))throw new Denied(400,'通知对账字段不合法');
+        return reply(200,await reconcileQuestionnaire(pool,actor,input.jobId,notices,config.dingtalk.corpId));
+      }
+      if(req.method==='POST'&&path==='/api/notifications/questionnaire/status'){
+        requireRole(actor,'admin');const input=await body(req);
+        if(Object.keys(input).some(k=>k!=='confirmationId'))throw new Denied(400,'通知查询字段不合法');
+        return reply(200,await questionnaireRequestStatus(pool,actor,input.confirmationId,config.dingtalk.corpId));
+      }
+      if(req.method==='POST'&&path==='/api/notifications/questionnaire/result'){
+        requireRole(actor,'admin');const input=await body(req);
+        if(Object.keys(input).some(k=>!['jobId','expectedAttemptId','recordId','executionId','result','confirmed','nonDeliveryConfirmed'].includes(k)))throw new Denied(400,'结果核对字段不合法');
+        return reply(200,await confirmQuestionnaireResult(pool,actor,input,config.dingtalk.corpId));
+      }
       const noticeTarget=path.match(/^\/api\/notifications\/versions\/([0-9a-f-]{36})$/i);
       if(req.method==='GET'&&noticeTarget)return reply(200,await notificationOverview(pool,actor,noticeTarget[1]));
       if(req.method==='POST'&&path==='/api/notifications/plan'){requireRole(actor,'admin');const value=await body(req);if(Object.keys(value).some(k=>!['versionId','formBaseUrl'].includes(k)))throw new Denied(400,'通知计划字段不合法');return reply(200,await planNotifications(pool,actor,value.versionId,value.formBaseUrl));}
