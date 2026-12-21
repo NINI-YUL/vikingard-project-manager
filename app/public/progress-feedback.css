@@ -70,3 +70,18 @@
 .next-collection-cell{display:flex;align-items:flex-start;flex-direction:column;gap:4px}
 .next-collection-time:focus-visible{outline:2px solid var(--primary,#3156d3);outline-offset:2px}
 .collection-time-drawer{width:480px;max-width:calc(100vw - 24px)}
+/* Keep the V2 surface, controls, typography and native modal focus behavior. */
+.questionnaire-dialog{width:min(680px,calc(100vw - 32px));max-height:calc(100dvh - 40px);padding:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink-2);box-shadow:var(--shadow-float);font:inherit;font-size:12px}
+.questionnaire-dialog::backdrop{background:rgb(20 31 54 / 25%)}
+.questionnaire-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 22px;border-bottom:1px solid var(--line);background:#fafbfd}
+.questionnaire-head h2{margin:0;font-size:18px;font-weight:600}
+.questionnaire-body{padding:18px 22px}.questionnaire-body h3{margin:18px 0 9px;font-size:12px}
+.questionnaire-facts{display:grid;grid-template-columns:94px minmax(0,1fr);gap:9px 12px}.questionnaire-facts dt{color:var(--ink-3)}.questionnaire-facts dd{margin:0;overflow-wrap:anywhere}
+.questionnaire-message{padding:12px;background:var(--surface-subtle,#f8fafc);border:1px solid var(--line);border-radius:7px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.7}
+.questionnaire-actions{display:flex;justify-content:flex-end;gap:10px;padding-top:16px;margin-top:16px;border-top:1px solid var(--line)}
+.questionnaire-results{border-top:1px solid var(--line);margin-top:16px}.questionnaire-results>.button{margin:4px 8px 4px 0}.questionnaire-results>.row-link{display:block;margin-top:10px}.questionnaire-results p{overflow-wrap:anywhere}
+.questionnaire-verification{display:grid;gap:10px;margin-top:12px;padding:12px;background:var(--surface-subtle,#f8fafc);border:1px solid var(--line);border-radius:7px}.questionnaire-verification .field{display:flex;gap:8px;align-items:start;flex-direction:column}.questionnaire-verification .field:has(input[type=checkbox]){flex-direction:row-reverse;justify-content:flex-end}.questionnaire-verification input[type=checkbox]{flex:none;width:auto}.questionnaire-dialog :is(button,a,input,select):focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+@media(max-width:760px){.questionnaire-dialog{width:calc(100vw - 20px)}.questionnaire-body,.questionnaire-head{padding:14px 16px}.questionnaire-facts{grid-template-columns:78px minmax(0,1fr)}}
+
+.questionnaire-dialog .questionnaire-actions .button:disabled{cursor:default}
+.questionnaire-dialog .questionnaire-actions .button.is-sending:disabled{cursor:wait}

@@ -1,3 +1,4 @@
+import {setupQuestionnaire} from './questionnaire-ui.js';
 export function formatNextCollection(at){
   if(!at||!Number.isFinite(new Date(at).getTime()))return '暂无法确定';
   const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(at)).map(p=>[p.type,p.value]));
@@ -6,6 +7,7 @@ export function formatNextCollection(at){
 }
 // Both entry points render the same server projection; no qualification or risk rules live here.
 export function setupProgressFeedback({api,node,button,link,buildTable,formatDate,openTask,navigate,requirementsHash}) {
+  const pushQuestionnaire=setupQuestionnaire({api,node,button,link,formatDate});
   const query=()=>new URLSearchParams(location.hash.split('?')[1]||'');
   const currentHash=()=>location.hash;
   const setQuery=(key,value)=>{const parts=location.hash.split('?'),p=new URLSearchParams(parts[1]||'');if(value==null)p.delete(key);else p.set(key,value);history.replaceState(null,'',parts[0]+(p.size?'?'+p:''));};
@@ -52,6 +54,7 @@ export function setupProgressFeedback({api,node,button,link,buildTable,formatDat
   }
   function actions(item,compact=false) {
     const cell=node('div','feedback-actions');if(!compact)cell.append(button('查看工作单',event=>openTask(item,event.currentTarget),'row-link'));cell.append(button('查看反馈记录',event=>records(item,event.currentTarget),'row-link'));
+    if(!compact&&item.canPushQuestionnaire)cell.append(button('推送反馈问卷',event=>pushQuestionnaire(item,event.currentTarget),'row-link'));
     const names={people:'处理人员映射',status:'处理状态映射',plan:'补充计划时间',review:'核对提交',feedback:'查看采集说明',anomaly:'查看异常'};
     const type=item.suggestedActionType;
     if(item.actionTarget)cell.append(link(names[type]||'查看异常',item.actionTarget,'row-link'));
