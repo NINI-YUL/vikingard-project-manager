@@ -110,7 +110,10 @@ export function setupProgressFeedback({api,node,button,link,buildTable,formatDat
         const fresh=await api('/api/progress-feedback/'+version.id);
         if(!panel.isConnected||mode!=='feedback'||scope!=='needed')return;
         const items=fresh.items.filter(i=>i.requirementId===requirement.id&&i.collectionStatus==='需要采集');
-        const sameRows=items.length===timeCells.size&&items.every(i=>timeCells.has(i.workItemId));data=fresh;
+        const sameRows=items.length===timeCells.size&&items.every(i=>{
+          const old=data.items.find(o=>o.workItemId===i.workItemId);
+          return timeCells.has(i.workItemId)&&old?.followUp===i.followUp&&old.latestValidFeedback?.id===i.latestValidFeedback?.id&&old.latestSubmission?.id===i.latestSubmission?.id;
+        });data=fresh;
         if(sameRows){for(const item of items)updateCollectionCell(timeCells.get(item.workItemId),item);}else draw();
       }catch(error){
         if(!panel.isConnected||mode!=='feedback'||scope!=='needed')return;
@@ -129,6 +132,7 @@ export function setupProgressFeedback({api,node,button,link,buildTable,formatDat
       const rows=items.map(item=>{const row=node('tr');row.dataset.feedbackRow=item.workItemId;if(item.workItemId===focusId)row.classList.add('is-focused');
         const cells=[workitem(item),node('span',null,item.functionName),node('span',null,item.actualExecutorName)];
         const collection=node('div');collection.append(node('span','feedback-badge '+(item.collectionStatus==='需要采集'?'info':item.collectionStatus==='暂无法采集'?'warning':'muted'),item.collectionStatus),node('small',null,item.collectionStatusReason));
+        if(item.followUp)collection.append(node('small',null,item.followUp));
         cells.push(collection);if(scope==='needed')cells.push(collectionCell(item));
         cells.push(validFeedback(item.latestValidFeedback),latestFeedback(item),node('span',null,item.feedbackHandlingStatus),risk(item),actions(item));
         for(const content of cells){const cell=node('td');cell.append(content);row.append(cell);}return row;});

@@ -37,7 +37,17 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  await context.addCookies([{name:'vpm_session',value:session.token,url:config.origin}]);
  const page=await context.newPage(),errors=[],external=[];page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',route=>{if(!route.request().url().startsWith(config.origin)){external.push(route.request().url().split('?')[0]);return route.abort();}return route.continue();});
- await page.goto(config.origin+route);const push=page.getByRole('button',{name:'推送反馈问卷',exact:true});await push.waitFor();assert.equal(await push.count(),1);
+ await f.pool.query(`INSERT INTO collection_requests(id,work_item_id,person_id,executor_source_id,started_at,sent_at,remind_at,escalate_at)
+   VALUES(gen_random_uuid(),$1,$2,'tb-worker',now(),now(),now(),now()+interval '1 day')`,[f.target.workItemId,f.people.worker.id]);
+ await page.goto(config.origin+route);
+ const status=page.getByText('本轮反馈未更新',{exact:true});
+ for(const width of [1440,1280,768,390]){
+   await page.setViewportSize({width,height:1000});await status.scrollIntoViewIfNeeded();
+   assert(await status.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&e.getBoundingClientRect().height>0));
+   await page.screenshot({path:path.join(out,'collection-'+width+'.png')});
+ }
+ await page.setViewportSize({width:1440,height:1000});
+ const push=page.getByRole('button',{name:'推送反馈问卷',exact:true});await push.waitFor();assert.equal(await push.count(),1);
  await page.screenshot({path:path.join(out,'requirement-1440.png')});await push.click();const dialog=page.getByRole('dialog',{name:'推送反馈问卷',exact:true});await dialog.getByRole('button',{name:'确认发送',exact:true}).waitFor();
  assert.match(await dialog.innerText(),/隔离执行者/);assert.match(await dialog.innerText(),/已有有效反馈保持有效/);assert.match(await dialog.innerText(),/尚无发送记录/);
  for(const width of [1440,768,390]){await page.setViewportSize({width,height:1000});assert(await dialog.evaluate(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;}));assert(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth+1));await page.screenshot({path:path.join(out,'confirmation-'+width+'.png')});}

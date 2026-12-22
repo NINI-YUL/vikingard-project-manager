@@ -1,3 +1,4 @@
+import {authorizeSync,scheduledActor} from './version-source.mjs';
 import {transaction} from './database.mjs';
 import {Denied,requireRole,requireCurrentRole} from './security.mjs';
 import {managementResultsFromClient} from './management.mjs';
@@ -63,8 +64,9 @@ export async function readProgressFeedback(pool,actor,{corpId,versionId,workItem
 
 // Notification writers reuse this projection under the permission and version locks.
 export async function progressFeedbackFromClient(client,actor,{corpId,versionId,workItemId=null},now=new Date()) {
-    await requireCurrentRole(client,actor.id,'viewer',false);
-    const currentRole=(await client.query('SELECT role FROM access_grants WHERE person_id=$1',[actor.id])).rows[0]?.role;
+    if(actor.id===scheduledActor)await authorizeSync(client,versionId,actor.id,false);
+    else await requireCurrentRole(client,actor.id,'viewer',false);
+    const currentRole=actor.id===scheduledActor?null:(await client.query('SELECT role FROM access_grants WHERE person_id=$1',[actor.id])).rows[0]?.role;
     const version=(await client.query("SELECT v.*,p.corp_id,p.teambition_project_id,b.unique_id_prefix FROM managed_versions v JOIN source_projects p ON p.id=v.source_project_id LEFT JOIN source_bindings b ON b.source_project_id=p.id WHERE v.id=$1 AND p.corp_id=$2 AND v.lifecycle='enrolled' AND NOT v.resume_pending",[versionId,corpId])).rows[0];
     if(!version)throw new Denied(404,'当前可见活跃版本不存在');
     const management=await managementResultsFromClient(client,versionId,now,{includeActualTime:false});
@@ -83,6 +85,10 @@ export async function progressFeedbackFromClient(client,actor,{corpId,versionId,
     const statuses=(await client.query('SELECT * FROM status_mappings WHERE source_project_id=$1',[version.source_project_id])).rows;
     const periods=(await client.query('SELECT * FROM tracking_periods WHERE managed_version_id=$1',[versionId])).rows;
     const sources=(await client.query('SELECT enabled FROM feedback_sources WHERE source_project_id=$1',[version.source_project_id])).rows;
+    const rounds=(await client.query(`SELECT DISTINCT ON (r.work_item_id) r.*,j.status AS delivery
+      FROM collection_requests r JOIN work_items w ON w.id=r.work_item_id
+      LEFT JOIN LATERAL(SELECT status FROM notification_jobs WHERE request_id=r.id ORDER BY planned_at DESC LIMIT 1) j ON true
+      WHERE w.managed_version_id=$1 ORDER BY r.work_item_id,r.started_at DESC`,[versionId])).rows;
     const roots=management.items.filter(i=>management.requirements.some(r=>r.id===i.id));
     const collectionTimes=new Map(management.requirements.map(requirement=>{
       const rule=requirement.rules?.schedules,at=nextCollectionAt(now,rule?.value,management.calendar);
@@ -93,7 +99,17 @@ export async function progressFeedbackFromClient(client,actor,{corpId,versionId,
       const issues=feedbackTaskIssues({task,items,version,prefix:version.unique_id_prefix,mapping,periods,sync:{last_status:management.sourceSyncStatus},status:statuses.find(s=>s.status_id===task?.source_status_id)},now.getTime());
       if(!sources.some(s=>s.enabled))issues.push({code:'source',message:issueNames.source});
       const row=feedbackRow({fact:{...fact,executorPersonId:mapping?.enabled&&mapping.active&&mapping.identity_enabled&&mapping.confirmed?mapping.person_id:null,executorName:mapping?.enabled&&mapping.active&&mapping.identity_enabled&&mapping.confirmed?mapping.display_name:null},task,root,version,issues,current:currents.find(c=>c.work_item_id===fact.id),valid:submissionView(validRows.find(r=>r.work_item_id===fact.id)),latest:submissionView(revisions.find(r=>r.work_item_id===fact.id)),canManage:['owner','admin'].includes(currentRole)});
-      return {...row,canPushQuestionnaire:['owner','admin'].includes(currentRole)&&row.collectionStatus==='需要采集',nextCollection:row.collectionStatus==='需要采集'?collectionTimes.get(root?.id)??{at:null,reason:'所属需求的采集规则待确认'}:null};
+      const round=rounds.find(r=>r.work_item_id===fact.id&&r.person_id===row.actualExecutorId&&r.executor_source_id===task.executor_source_id);
+      let followUp=null;
+      if(round&&row.collectionStatus==='需要采集'&&!['ineligible','cancelled'].includes(round.outcome)){
+        const valid=row.latestValidFeedback;
+        if(Date.parse(valid?.submittedAt)>=+round.started_at)followUp='本轮已反馈';
+        else if(['unknown','accepted','sending'].includes(round.delivery))followUp='发送结果待核对';
+        else if(!round.sent_at)followUp='尚未确认首发成功';
+        else if(now>=(round.remind_at??round.escalate_at))followUp=valid?'本轮反馈未更新':'未反馈';
+        else followUp=valid?'等待更新':'等待反馈';
+      }
+      return {...row,followUp,canPushQuestionnaire:['owner','admin'].includes(currentRole)&&row.collectionStatus==='需要采集',nextCollection:row.collectionStatus==='需要采集'?collectionTimes.get(root?.id)??{at:null,reason:'所属需求的采集规则待确认'}:null};
     });
-    return {versionId,items:rows,unknownCount:rows.filter(r=>r.riskLevel==='未知'&&management.items.find(i=>i.id===r.workItemId)?.kind==='professional').length,calculatedAt:now};
+    return {versionId,...(actor.id===scheduledActor?{calendar:management.calendar}:{}),items:rows,unknownCount:rows.filter(r=>r.riskLevel==='未知'&&management.items.find(i=>i.id===r.workItemId)?.kind==='professional').length,calculatedAt:now};
 }

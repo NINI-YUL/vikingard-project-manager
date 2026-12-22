@@ -1,3 +1,5 @@
+import {runCollection} from './collection-worker.mjs';
+import {createFeedbackReader} from './feedback.mjs';
 import {createTbSyncWorker,enqueueTbSync} from './tb-sync-jobs.mjs';
 import {refreshAnomalies} from './anomalies.mjs';
 import { loadConfig } from './config.mjs';
@@ -17,6 +19,7 @@ try {
   await pool.query('SELECT state FROM current_feedback LIMIT 0');
   await pool.query("SELECT 'forget_discarded_feedback(uuid,text[])'::regprocedure");
   await pool.query('SELECT status,origin,provider_record_id FROM notification_jobs LIMIT 0');
+  await pool.query('SELECT scanned_at FROM collection_schedule LIMIT 0');
   await pool.query('SELECT fingerprint FROM notification_confirmations LIMIT 0');
   await pool.query('SELECT id FROM actual_time_corrections LIMIT 0');
   await pool.query('SELECT manual_deletion FROM work_items LIMIT 0');
@@ -31,6 +34,25 @@ try {
   server = createApplication(pool,config,{source,syncProgress:Boolean(historyWorker)});
   if(config.loginEnabled&&config.notifications?.enabled&&config.notifications.receiptWriteback===true){
     const provider=createNotificationProvider(config);
+    if(source&&config.notifications.autoCollection===true){
+      const options={corpId:config.dingtalk.corpId,provider,source,readRecords:createFeedbackReader(config),receiptPoller:true,recovery:true};
+      let busy=false;
+      const tick=async()=>{
+        if(busy)return;
+        busy=true;
+        try{
+          if(await runCollection(pool,options)){
+            options.recovery=false;
+            await refreshAnomalies(pool,options.corpId);
+          }
+        }catch{console.error('自动采集未完成，保留持久任务等待恢复');}
+        finally{busy=false;}
+      };
+      const schedule=setInterval(tick,60000);
+      schedule.unref();
+      server.once('listening',tick);
+      server.once('close',()=>clearInterval(schedule));
+    }
     let running=false,nextOlderCheck=0;
     const timer=setInterval(async()=>{
       if(running)return;
