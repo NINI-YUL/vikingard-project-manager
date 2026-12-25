@@ -1419,7 +1419,12 @@ function renderTaskPanel(version, tasks, management, current, onClose = () => na
     for (const correction of fact.timingCorrections ?? []) section.append(node('p', correction.conflicts.length ? 'notice' : 'note', correction.message || '已使用人工修正；未修改字段继续跟随 TB。'));
     const edit = button(['owner', 'admin'].includes(state.actor?.role) ? '修改实际时间' : '查看实际时间记录', () => openActualTimeEditor(version, fact, onActualSaved), 'button small');
     edit.disabled = !state.actualTimeReady;
-    section.append(edit);
+    const supplement = button(['admin','owner'].includes(state.actor?.role) ? '补录日历外时段' : '查看补录记录',
+      () => openSupplement(version, fact, onActualSaved));
+    supplement.disabled = edit.disabled;
+    const controls = node('div', 'section-actions');
+    controls.append(edit, supplement);
+    section.append(controls);
     if (!state.actualTimeReady) section.append(node('p', 'note', '实际时间修正尚未启用，请联系管理员完成服务更新。'));
     panel.append(section);
   }
@@ -1452,6 +1457,103 @@ function actualTimeLabel(value) {
   const time = actualTimeInput(value);
   return time ? time.replace('T', ' ') + (time.length === 10 ? '（时分未提供）' : '') : '未知';
 }
+async function openSupplement(version, fact, onSaved) {
+  const path = '/api/management/versions/' + version.id + '/items/' + fact.id;
+  const editable = ['owner','admin'].includes(state.actor?.role);
+  const dialog = node('dialog','actual-time-dialog');
+  dialog.setAttribute('aria-label','日历外时段');
+  const head = node('div','actual-time-head'), body = node('div','actual-time-body'), actions = node('div','actual-time-actions section-actions');
+  head.append(node('h2','section-title','日历外时段'),button('关闭',()=>dialog.close()));
+  dialog.append(head,body,actions);
+  document.body.append(dialog);
+  dialog.onclose = () => dialog.remove();
+  dialog.showModal();
+  body.append(node('p','note','正在读取工单记录…'));
+  let data;
+  try { data = await api(path+'/actual-time'); }
+  catch (e) { body.textContent=e.message; return; }
+  if (!dialog.open) return;
+  const {item,supplements=[]}=data;
+  const names={development:'开发',test:'测试'};
+  const choices=Object.entries(names).flatMap(([stage,name])=>item.timing[stage].rounds.map((r,i)=>({
+    stage,key:r.key,round:r,label:name+' · 第 '+(i+1)+' 轮'
+  })));
+  const label=(text,control)=>{
+    const field=node('label','field');
+    field.append(node('span',null,text),control);
+    return field;
+  };
+  function render(old=null,action='add') {
+    body.replaceChildren(node('h3','section-title',item.key+' · '+item.title));
+    actions.replaceChildren();
+    const match=s=>choices.find(c=>c.key===s.round_key&&c.stage===s.stage);
+    const canEdit=editable&&(old||choices.length);
+    if (canEdit) {
+      const select=node('select'), source=node('p','note'), grid=node('div','actual-time-grid');
+      choices.forEach((c,i)=>select.add(new Option(c.label,String(i))));
+      if(old&&!match(old))select.add(new Option(names[old.stage]+' · 原轮次已变化','-1'));
+      select.selectedIndex=old&&match(old)?choices.indexOf(match(old)):old?choices.length:0;
+      select.disabled=!!old;
+      const start=node('input'),end=node('input'),reason=node('textarea'),evidence=node('textarea');
+      for(const input of [start,end]) {input.type='datetime-local';input.disabled=action==='revoke';}
+      if(old){start.value=actualTimeInput(old.starts_at);end.value=actualTimeInput(old.ends_at);}
+      reason.maxLength=evidence.maxLength=2000;
+      function showSource(){
+        const r=choices[Number(select.value)]?.round;
+        source.textContent=r?'来源 '+actualTimeLabel(r.source?.start)+' 至 '+(r.source?.end?actualTimeLabel(r.source.end):'未结束')+
+          ' · 本轮 '+(r.workingDays??'未知')+' 工作日':'原轮次待核对';
+      }
+      select.onchange=showSource;
+      showSource();
+      grid.append(label('开始时间（北京）',start),label('结束时间（北京）',end));
+      const verb={add:'补录',replace:'更正',revoke:'撤销'}[action];
+      const result=node('p','notice');
+      result.hidden=true;
+      result.setAttribute('role','status');
+      body.append(label('阶段与轮次',select),source,grid,label(verb+'原因',reason),label('核对依据',evidence),result);
+      let preview=null,revision=0;
+      const submit=button('预览'+verb,async()=>{
+        const c=choices[Number(select.value)];
+        const payload={snapshot:data.snapshot,stage:old?.stage??c.stage,roundKey:old?.round_key??c.key,action,id:old?.id,
+          start:start.value,end:end.value,reason:reason.value,evidence:evidence.value,confirmed:!!preview,previewToken:preview?.previewToken};
+        const ticket=revision;
+        submit.disabled=true;
+        try {
+          const value=await api(path+'/work-supplements',{method:'POST',body:payload});
+          if (value.saved) { clearVersionCaches(version.id);dialog.close();onSaved();return; }
+          if(ticket!==revision)return;
+          preview=value;
+          result.textContent='有效时长变化 '+(value.deltaMinutes>0?'+':'')+value.deltaMinutes+' 分钟 · 本轮 '+(value.roundDays??'未知')+
+            ' 工作日 · '+names[payload.stage]+'累计从 '+(value.previousDays??'未知')+' 变为 '+(value.totalDays??'未知')+' 工作日';
+          submit.textContent='确认'+verb;
+        } catch(e) { result.textContent=e.message;preview=null;submit.textContent='预览'+verb; }
+        finally {submit.disabled=false;}
+        result.hidden=false;
+        result.scrollIntoView({block:'nearest'});
+      },'button primary');
+      body.oninput=()=>{revision++;preview=null;result.hidden=true;submit.textContent='预览'+verb;};
+      if(old)actions.append(button('取消',()=>render()));
+      actions.append(submit);
+    } else if(editable)body.append(node('p','note','暂无可补录的计时轮次，请先核对实际时间。'));
+    body.append(node('h3','section-title','补录记录'));
+    if(!supplements.length)body.append(node('p','note','暂无补录记录'));
+    for (const s of supplements) {
+      const entry=node('div','actual-time-preview-round');
+      entry.append(node('h4',null,(match(s)?.label??names[s.stage]+' · 原轮次已变化')+' · '+(s.revoked_at?(supplements.some(v=>v.replaces===s.id)?'已更正':'已撤销'):s.problem?'待核对':'已确认')),
+        node('p',null,actualTimeLabel(s.starts_at)+' 至 '+actualTimeLabel(s.ends_at)),
+        node('p','note',s.operator+' · '+actualTimeLabel(s.confirmed_at)+' · '+s.reason+' · 依据 '+s.evidence));
+      if(s.problem&&!s.revoked_at)entry.append(node('p','notice',s.problem));
+      if(editable&&!s.revoked_at&&!old){
+        if(match(s))entry.append(button('更正',()=>render(s,'replace')));
+        entry.append(button('撤销',()=>render(s,'revoke')));
+      }
+      body.append(entry);
+    }
+    body.scrollTop=0;
+  }
+  render();
+}
+
 async function openActualTimeEditor(version, fact, onSaved) {
   const endpoint = '/api/management/versions/' + version.id + '/items/' + fact.id + '/actual-time';
   const editable = ['owner', 'admin'].includes(state.actor?.role);

@@ -68,7 +68,7 @@ export function historyVersion(closure){
     let sourceTiming=unknownTiming(),adjusted={timing:sourceTiming,corrections:[]};
     if(reliable&&calendar){try{
       sourceTiming=timing(before,mappings,{syncStartAt:version.sync_start_at,now:new Date(cutoff),calendar});
-      adjusted=correctTiming(sourceTiming,(snapshot.actualCorrections??[]).filter(c=>c.work_item_id===raw.id&&c.active),{calendar,now:new Date(cutoff)});
+      adjusted=correctTiming(sourceTiming,(snapshot.actualCorrections??[]).filter(c=>c.work_item_id===raw.id&&c.active),{calendar,now:new Date(cutoff),supplements:(snapshot.supplements??[]).filter(s=>s.work_item_id===raw.id)});
     }catch{sourceTiming=unknownTiming();adjusted={timing:sourceTiming,corrections:[]};}}
     const kind=objectKind(raw,bySource),stage=kind==='test'?'test':'development',span=adjusted.timing[stage];
     const rounds=span?.rounds??[],validRounds=rounds.length>0&&!span.unknown&&!adjusted.corrections.some(c=>c.pending||c.conflicts?.length)&&rounds.every(r=>r.start&&r.end&&!r.unknown&&day(r.end)<=release&&new Date(r.start)<=new Date(r.end));

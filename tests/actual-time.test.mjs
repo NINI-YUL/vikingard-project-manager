@@ -6,7 +6,7 @@ import {poolFor,migrate} from '../app/database.mjs';
 import {bootstrap,establishSession,authenticate} from '../app/security.mjs';
 import {enrollVersion,syncVersion} from '../app/version-source.mjs';
 import {managementResults} from '../app/management.mjs';
-import {readActualTime,saveActualTime} from '../app/actual-time.mjs';
+import {readActualTime,saveActualTime,changeSupplement} from '../app/actual-time.mjs';
 import {createApplication} from '../app/server.mjs';
 
 test('actual-time PostgreSQL: partial overrides, future dates, sync/reopen/history conflicts, audit and authorization',{skip:!process.env.VIKINGPM_TEST_CONFIG},async t=>{
@@ -105,6 +105,35 @@ test('actual-time PostgreSQL: partial overrides, future dates, sync/reopen/histo
    const restored=data.item.timingCorrections.map(c=>({stage:c.stage,roundKey:c.key,correctionId:c.id,resolution:'restore',fields:{}}));
    await submit(restored,data.snapshot);assert.equal((await read()).item.timingCorrections.length,0);
    data=await read();const duplicate=[changes[0],changes[0]];await assert.rejects(submit(duplicate,data.snapshot),{status:400});assert.equal((await read()).item.timingCorrections.length,0);
+  });
+  await t.test('supplement preview, concurrent confirmation, overlap, replacement, revocation and audit',async()=>{
+   const data=await read(),round=data.item.timing.development.rounds[1];
+   const base={snapshot:data.snapshot,action:'add',stage:'development',roundKey:round.key,start:'2026-11-24T19:00',end:'2026-11-24T20:00',reason:'加班',evidence:'测试记录'};
+   const send=(input,actor=owner)=>changeSupplement(pool,actor,version.id,itemId,input);
+   await assert.rejects(send(base,viewer),{status:403});
+   await assert.rejects(send(base,admin),{status:403});
+   await assert.rejects(send({...base,evidence:''}),{status:400});
+   await assert.rejects(send({...base,roundKey:data.item.timing.development.rounds[0].key}),{status:400});
+   const preview=await send(base);
+   assert.equal(preview.deltaMinutes,60);
+   assert.equal((await read()).supplements.length,0);
+   const payload={...base,confirmed:true,previewToken:preview.previewToken};
+   await assert.rejects(send({...payload,end:'2026-11-24T21:00'}),{status:409});
+   const both=await Promise.allSettled([send(payload),send(payload)]);
+   assert.equal(both.filter(x=>x.status==='fulfilled').length,1);
+   const saved=await read();
+   assert.equal(saved.item.timing.development.rounds[1].hours,round.hours+1);
+   const input={...base,snapshot:saved.snapshot};
+   await assert.rejects(send(input),{status:400});
+   assert.equal((await send({...input,end:'2026-11-24T20:30'})).deltaMinutes,30);
+   const update={...input,action:'replace',id:saved.supplements[0].id,end:'2026-11-24T21:00'};
+   const commit=async p=>send({...p,confirmed:true,previewToken:(await send(p)).previewToken});
+   const changed=await commit(update);
+   const latest=await read();
+   assert.equal(latest.item.timing.development.rounds[1].hours,round.hours+2);
+   await commit({...input,snapshot:latest.snapshot,id:changed.id,action:'revoke'});
+   assert.equal((await read()).item.timing.development.rounds[1].hours,round.hours);
+   assert.equal((await pool.query("SELECT id FROM audit_events WHERE action LIKE 'work_supplement.%'")).rowCount,3);
   });
   await t.test('repeat migration/reconnection preserves corrections and audit',async()=>{
    const before=(await read()).history.length;assert.ok(before>=9);assert.equal(await migrate(pool),0);await pool.end();pool=poolFor({...db,options:'-c search_path='+schema});assert.equal((await read()).history.length,before);

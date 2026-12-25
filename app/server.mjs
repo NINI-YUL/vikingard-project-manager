@@ -9,7 +9,7 @@ import {enqueueTbSync,readTbSync,retryTbSync} from './tb-sync-jobs.mjs';
 import {readAnomalies,refreshAnomalies} from './anomalies.mjs';
 import {readPersonnel,setPersonnelPosition} from './personnel.mjs';
 import {reviewDeletion} from './manual-deletion.mjs';
-import {readActualTime,saveActualTime} from './actual-time.mjs';
+import {readActualTime,saveActualTime,changeSupplement} from './actual-time.mjs';
 import {configureFeedback,approveFeedbackReview,refreshFeedbackBatch,refreshFeedbackVersions,feedbackOverview,createFeedbackReader} from './feedback.mjs';
 import {planNotifications,recordNotificationAttempt,notificationOverview} from './notifications.mjs';
 import {managementCatalog,managementResults,changeManagement,verifyMappings} from './management.mjs';
@@ -168,6 +168,8 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
       if(req.method==='GET'&&path==='/api/management')return reply(200,await managementCatalog(pool));
       const deletionReview=path.match(/^\/api\/management\/versions\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/deletion-review$/i);
       if(req.method==='POST'&&deletionReview)return reply(200,await reviewDeletion(pool,actor,deletionReview[1],deletionReview[2],await body(req)));
+      const supplement=path.match(/^\/api\/management\/versions\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/work-supplements$/i);
+      if(supplement&&req.method==='POST')return reply(200,await changeSupplement(pool,actor,supplement[1],supplement[2],await body(req)));
       const actualTime=path.match(/^\/api\/management\/versions\/([0-9a-f-]{36})\/items\/([0-9a-f-]{36})\/actual-time$/i);
       if(actualTime&&req.method==='GET')return reply(200,await readActualTime(pool,actor,actualTime[1],actualTime[2]));
       if(actualTime&&req.method==='POST')return reply(200,await saveActualTime(pool,actor,actualTime[1],actualTime[2],await body(req,65536)));
