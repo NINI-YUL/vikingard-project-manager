@@ -8,6 +8,28 @@
   <link rel="stylesheet" href="/progress-feedback.css">
   <script type="module" src="/shell.js"></script>
   <link rel="stylesheet" href="/history.css">
+  <link rel="stylesheet" href="/collection.css">
+  <template id="collection-template">
+<section id="collection" role="tabpanel">
+<div id="tiles" class="box"></div>
+<div id="filters">
+<div class="flow"><select id="period" class="select" aria-label="采集时间"><option>今日</option><option>本周</option><option>自定义</option></select>
+<div class="round-range" role="group" aria-label="采集轮次范围">
+  <label><input type="radio" name="roundRange" value="latest" checked>仅最新一轮</label>
+  <label><input type="radio" name="roundRange" value="all">全部轮次</label>
+</div>
+<input class="input" id="query" type="search" aria-label="搜索工单" placeholder="搜索工单编号或名称">
+<select id="delivery" class="select" aria-label="发送结果"></select><select id="feedback" class="select" aria-label="反馈状态"></select><select id="person" class="select" aria-label="执行者"></select>
+<button id="more" class="button" aria-expanded="false">更多筛选</button><button class="plain" id="clear">重置</button></div>
+<div id="dates" class="flow" hidden><input class="input" type="date" aria-label="开始日期" id="from" >至<input class="input" type="date" aria-label="结束日期" id="to" ></div>
+<div id="advanced" class="flow" hidden><select id="req" class="select" aria-label="需求"></select><select id="reminder" class="select" aria-label="提醒状态"></select><select id="mode" class="select" aria-label="发送方式"></select></div></div>
+<div class="box"><div id="quick"></div><div id="bulk" class="belt" hidden></div><div id="list" class="scroll" tabindex="0" aria-label="采集明细"></div>
+<div id="foot" class="belt">
+<div class="flow"><span class="dim" id="count" role="status"></span><select id="pageSize" class="select" aria-label="每页条数"><option value="20">每页 20 条</option><option value="50">每页 50 条</option></select></div>
+<div id="pager" class="flow"></div></div></div>
+<p id="note" class="dim"></p></section>
+
+  </template>
 </head>
 <body>
   <div id="boot" class="boot" role="status" aria-live="polite">正在检查服务与登录状态…</div>
@@ -32,7 +54,7 @@
         <a class="nav" href="#/versions" data-route="versions"><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"></path><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"></path><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"></path></svg>版本</a>
         <a class="nav" href="#/requirements" data-route="requirements"><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 5h8"></path><path d="M13 12h8"></path><path d="M13 19h8"></path><path d="m3 17 2 2 4-4"></path><rect x="3" y="4" width="6" height="6" rx="1"></rect></svg>需求</a>
         <a class="nav" href="#/people" data-route="people"><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><path d="M16 3.128a4 4 0 0 1 0 7.744"></path><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><circle cx="9" cy="7" r="4"></circle></svg>人员</a>
-        <a class="nav" href="#/anomalies" data-route="anomalies"><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="M12 8v4"></path><path d="M12 16h.01"></path></svg>异常与审计<span id="anomaly-badge" class="nav-badge" hidden></span></a>
+        <a class="nav" href="#/anomalies" data-route="anomalies"><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="M12 8v4"></path><path d="M12 16h.01"></path></svg>异常与审计<span id="anomaly-badge" class="nav-badge" hidden></span><span id="follow-badge" class="nav-badge" hidden></span></a>
       </nav>
 
       <div class="nav-label">分析</div>

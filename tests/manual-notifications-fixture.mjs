@@ -27,6 +27,6 @@ export async function manualFixture() {
  const binding={baseId:'isolated-base',sheetId:'isolated-notices',workflowId:'isolated-flow',workflowVersion:'v1',senderName:'隔离发送人',formBaseUrl:'https://example.test/form'};
  const provider={settings:()=>structuredClone(binding),send:async()=>{sendCalls++;return {status:'accepted',recordId:'record_fake_1'};},reconcile:async()=>{reconcileCalls++;return {status:'accepted',recordId:'record_fake_1'};}};
  const ingest=async()=>refreshFeedbackBatch(pool,owner,{sourceIds:[registered.id],versionId:version.id,reason:'隔离有效反馈'},source,async()=>[{id:'feedback-1',createdTime:Date.now()-1000,createdBy:{unionId:'worker'},fields:{'TB工单id':'vkt-2','任务':'隔离客户端联调','提交人':{unionId:'worker'},'当前进度百分比':0.45,'当前情况':{name:'进度正常'}}}]);
- return {pool,cleanup,owner,people,projectId,version,target:{corpId:'fake',versionId:version.id,workItemId},provider,binding,ingest,calls:()=>({sendCalls,reconcileCalls})};
+ return {pool,cleanup,source,owner,people,projectId,version,target:{corpId:'fake',versionId:version.id,workItemId},provider,binding,ingest,calls:()=>({sendCalls,reconcileCalls})};
  }catch(e){await cleanup();throw e;}
 }

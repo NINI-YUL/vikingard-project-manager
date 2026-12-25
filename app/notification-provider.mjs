@@ -80,7 +80,7 @@ export function createNotificationProvider(config,fetchImpl=fetch) {
     return {status:'accepted',recordId:record.id,detail:'中转记录已核实；仍需核对自动化执行记录，尚未确认发送成功'};
   }
   return {settings,
-    async send(job) {
+    async send(job,expired=()=>false) {
       let request;
       try {request=await session(job.delivery_binding);await check(request,job.delivery_binding);}
       catch {return {status:'failed',safeToRetry:true,detail:'发送前渠道核对失败；尚未提交通知记录，请先修复配置或权限'};}
@@ -89,6 +89,7 @@ export function createNotificationProvider(config,fetchImpl=fetch) {
         const existing=await find(request,job);
         if(existing.found!==false)return existing;
       } catch {return {status:'failed',safeToRetry:true,detail:'发送前中转查重失败；尚未提交通知记录'};}
+      if(expired())return {status:'cancelled',detail:'渠道检查后已超出30分钟窗口，未提交'};
       try {
         const result=await request('/sheets/'+encodeURIComponent(job.delivery_binding.sheetId)+'/records',{records:[{fields:notificationFields(job)}]},'POST',job.id);
         const row=result.data?.value?.[0];

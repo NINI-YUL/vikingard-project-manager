@@ -75,6 +75,8 @@ a { color: var(--primary); }
 .nav { display: flex; width: 100%; min-height: 38px; padding: 8px 11px; align-items: center; gap: 8px; border: 0; border-radius: 7px; color: #61697b; background: transparent; font-size: 12px; text-align: left; text-decoration: none; }
 .nav:hover { color: var(--ink-2); background: #eef2f8; }
 .nav.active { color: #334d88; background: #eaf0fb; font-weight: 700; }
+.nav[data-route="anomalies"]:has(#follow-badge:not([hidden])) { flex-wrap: wrap; white-space: nowrap; gap: 4px; }
+.nav #follow-badge { font-weight: 500; background: var(--ca-primary-soft, #eef1ff); color: var(--ca-primary, #3e5abd); white-space: nowrap; }
 .nav-badge { display: inline-flex; min-width: 20px; height: 20px; margin-left: auto; padding: 0 6px; align-items: center; justify-content: center; border-radius: 999px; color: var(--critical-ink); background: var(--critical-soft); font-size: 11px; font-weight: 700; }
 .side-foot { margin-top: auto; padding-top: 22px; border-top: 1px solid var(--line); }
 .nav-acceptance { color: var(--primary); }

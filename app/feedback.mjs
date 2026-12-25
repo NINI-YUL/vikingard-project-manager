@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {transaction} from './database.mjs';
 import {Denied,requireCurrentRole} from './security.mjs';
 import {persistFeedback,revalidateFeedback} from './feedback-state.mjs';
-import {syncVersion} from './version-source.mjs';
+import {syncVersion,authorizeSync,scheduledActor} from './version-source.mjs';
 import {parseEnvFile} from '../scripts/dingtalk-progress-form-link.mjs';
 import {readRawFeedback} from '../scripts/dingtalk-feedback-readonly-check.mjs';
 
@@ -39,7 +39,7 @@ export async function configureFeedback(pool,actor,input,allowedProjectIds) {
 async function feedbackTargets(client,sourceIds,versionId,actor) {
   const ids=[...new Set(sourceIds)];
   if(!ids.length||ids.some(id=>!uuid(id))||!uuid(versionId))throw new Denied(400,'需要明确反馈来源、版本及读取原因');
-  await requireCurrentRole(client,actor.id,'admin',false);
+  await authorizeSync(client,versionId,actor.id,false);
   const targets=(await client.query(
     `SELECT f.*,v.source_version_id,p.teambition_project_id,p.corp_id
      FROM feedback_sources f JOIN managed_versions v ON v.source_project_id=f.source_project_id
@@ -64,14 +64,16 @@ export async function refreshFeedbackBatch(pool,actor,{sourceIds,versionId,reaso
       return source.read(binding);
     },{actorId:actor.id,reason:'反馈入库前重新核对当前 Teambition 事实',includeActivities:false});
     if(synced.status!=='succeeded')throw new Denied(409,'当前任务来源读取失败，未导入本轮反馈');
-    await requireCurrentRole(client,actor.id,'admin');
+    await authorizeSync(client,versionId,actor.id);
+    const checked=await feedbackTargets(client,sourceIds,versionId,actor);
+    if(targets.some(t=>!checked.some(c=>c.id===t.id&&c.sheet_id===t.sheet_id&&c.base_id===t.base_id)))throw new Denied(409,'反馈来源已变化');
     let readCount=0;
     for(const entry of records){
       const current=targets.find(target=>target.id===entry.target.id);
       if(!current?.enabled)throw new Denied(409,'反馈来源已停用，未导入');
       const result=await persistFeedback(client,current,entry.records,{revalidate:false});
       readCount+=result.readCount;
-      await client.query('INSERT INTO audit_events(actor_id,action,after_value,reason) VALUES($1,$2,$3,$4)',[actor.id,'feedback.read',{sourceId:current.id,versionId,readCount:result.readCount},why]);
+      await client.query('INSERT INTO audit_events(actor_id,action,after_value,reason) VALUES($1,$2,$3,$4)',[actor.id===scheduledActor?null:actor.id,'feedback.read',{sourceId:current.id,versionId,readCount:result.readCount},why]);
     }
     await revalidateFeedback(client);
     return {readCount,sourceCount:records.length};

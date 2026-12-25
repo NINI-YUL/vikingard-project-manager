@@ -1,3 +1,5 @@
+import {collectionReport} from './collection-report.mjs';
+import {reviewEscalations} from './collection-escalation.mjs';
 import {previewQuestionnaire,sendQuestionnaire,reconcileQuestionnaire,confirmQuestionnaireResult,questionnaireRequestStatus} from './manual-notifications.mjs';
 import {createNotificationProvider} from './notification-provider.mjs';
 import {readProgressFeedback} from './progress-feedback.mjs';
@@ -29,6 +31,8 @@ assets.set('/management-forms.html', ['text/html; charset=utf-8', 'management-fo
 for (const weight of [400, 500, 600, 700]) {
   assets.set(`/assets/jakarta-${weight}.ttf`, ['font/ttf', `assets/jakarta-${weight}.ttf`]);
 }
+assets.set('/collection-ui.js',['text/javascript; charset=utf-8','collection-ui.js']);
+assets.set('/collection.css',['text/css; charset=utf-8','collection.css']);
 assets.set('/questionnaire-ui.js',['text/javascript; charset=utf-8','questionnaire-ui.js']);
 assets.set('/progress-feedback-ui.js',['text/javascript; charset=utf-8','progress-feedback-ui.js']);
 assets.set('/progress-feedback.css',['text/css; charset=utf-8','progress-feedback.css']);
@@ -97,6 +101,14 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
         return json(res,status,data);
       };
       if(req.method==='GET'&&['/api/anomalies','/api/anomalies/audit'].includes(path))return reply(200,await readAnomalies(pool,actor,{corpId:config.dingtalk.corpId,versionId:url.searchParams.get('version'),kind:url.searchParams.get('kind')||'',audit:path.endsWith('/audit'),offset:Number(url.searchParams.get('offset')||0),from:url.searchParams.get('from')||'',to:url.searchParams.get('to')||''}));
+      if(req.method==='GET'&&path==='/api/notifications/collection'){
+        requireRole(actor,'admin');
+        return reply(200,await collectionReport(pool,actor,config.dingtalk.corpId,Object.fromEntries(url.searchParams)));
+      }
+      if(path==='/api/notifications/escalations'&&['GET','POST'].includes(req.method)){
+        requireRole(actor,'admin');
+        return reply(200,await reviewEscalations(pool,actor,config.dingtalk.corpId,req.method==='POST'?await body(req):undefined));
+      }
       const historicalTimeTarget=path.match(/^\/api\/versions\/([0-9a-f-]{36})\/history-time(?:\/(preview|save))?$/i);
       if(historicalTimeTarget){
         const [,versionId,action]=historicalTimeTarget;
@@ -107,7 +119,7 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
       if(req.method==='GET'&&feedbackTarget)return reply(200,await feedbackOverview(pool,actor,feedbackTarget[1],Number(url.searchParams.get('offset')??0)));
       if(req.method==='POST'&&path==='/api/notifications/questionnaire/preview'){
         requireRole(actor,'admin');const input=await body(req);
-        if(Object.keys(input).some(k=>!['versionId','workItemId'].includes(k)))throw new Denied(400,'通知预览字段不合法');
+        if(Object.keys(input).some(k=>!['versionId','workItemId','retryJobId','skippedDecisionId'].includes(k)))throw new Denied(400,'通知预览字段不合法');
         return reply(200,await previewQuestionnaire(pool,actor,{...input,corpId:config.dingtalk.corpId},notices));
       }
       if(req.method==='POST'&&path==='/api/notifications/questionnaire/send'){

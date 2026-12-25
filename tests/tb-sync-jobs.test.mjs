@@ -34,7 +34,14 @@ test('durable TB sync: fair history, partial commit, failed-only retry, restart,
   const restarted=createTbSyncWorker(pool,source,options);await restarted.runOnce();await restarted.runOnce();status=await readTbSync(pool,owner);assert.equal(status.jobs.find(j=>j.id===failed.id).status,'completed');assert.deepEqual(reads,[task(0)],'completed histories are not reread by retry');
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM source_activities')).rows[0].n,10);
   // Recovery of work claimed before a process exit is durable, with no duplicate history revisions.
-  changedTask=task(6);reads.length=0;const next=await enqueueTbSync(pool,owner,[a.id]);await restarted.runOnce();await restarted.runOnce();assert.equal(reads[0],changedTask,'changed current facts get history priority');await pool.query("UPDATE tb_sync_items SET status='running' WHERE job_id=$1",[next.jobIds[0]]);await restarted.runOnce();await restarted.runOnce();assert.equal((await readTbSync(pool,owner)).jobs.find(j=>j.id===next.jobIds[0]).status,'completed');assert.equal((await pool.query('SELECT count(*)::int AS n FROM source_activities')).rows[0].n,10);
+  changedTask=task(6);reads.length=0;const next=await enqueueTbSync(pool,owner,[a.id]);await restarted.runOnce();
+  // The six selected items claim work concurrently. Their network call order is not deterministic.
+  const priority=await pool.query('SELECT source_task_id FROM tb_sync_items WHERE job_id=$1 AND priority',[next.jobIds[0]]);
+  assert.deepEqual(priority.rows.map(row=>row.source_task_id),[changedTask]);
+  await restarted.runOnce();
+  assert.equal(reads.length,6);
+  assert.ok(reads.includes(changedTask),'changed current facts get history priority');
+  await pool.query("UPDATE tb_sync_items SET status='running' WHERE job_id=$1",[next.jobIds[0]]);await restarted.runOnce();await restarted.runOnce();assert.equal((await readTbSync(pool,owner)).jobs.find(j=>j.id===next.jobIds[0]).status,'completed');assert.equal((await pool.query('SELECT count(*)::int AS n FROM source_activities')).rows[0].n,10);
   const revoked=await enqueueTbSync(pool,owner,[a.id]);await restarted.runOnce();await pool.query('UPDATE people SET active=false WHERE id=$1',[owner.id]);reads.length=0;await restarted.runOnce();assert.equal((await pool.query('SELECT status FROM tb_sync_jobs WHERE id=$1',[revoked.jobIds[0]])).rows[0].status,'failed');assert.equal(reads.length,0);await pool.query('UPDATE people SET active=true WHERE id=$1',[owner.id]);
   // Lifecycle changes while work is pending cancel the job without reading its history.
   const stop=await enqueueTbSync(pool,owner,[b.id]);await pool.query("UPDATE managed_versions SET lifecycle='stopped' WHERE id=$1",[b.id]);reads.length=0;await restarted.runOnce();

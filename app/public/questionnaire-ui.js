@@ -1,6 +1,6 @@
 export function setupQuestionnaire({api,node,button,link,formatDate}) {
   let opened=null;
-  return function openQuestionnaire(item,trigger) {
+  return function openQuestionnaire(item,trigger,review=null,afterReview=null) {
     if(opened?.open)return;
     const dialog=node('dialog','questionnaire-dialog v2-page');opened=dialog;dialog.setAttribute('aria-label','推送反馈问卷');
     const head=node('header','questionnaire-head'),body=node('div','questionnaire-body'),close=button('关闭',()=>dialog.close(),'button small');
@@ -56,11 +56,11 @@ export function setupQuestionnaire({api,node,button,link,formatDate}) {
       host.append(node('p',null,result.statusName),node('p','note',result.detail||'尚无详细结果'),node('p','note','请求时间：'+formatDate(result.createdAt)+' · 来源：'+(result.origin==='manual'?'手动':'既有通知计划')));
       if(result.recordId)host.append(node('p','note','中转记录 ID：'+result.recordId));
       if(result.executionId)host.append(node('p','note','执行记录 ID：'+result.executionId+' · 结果来源：管理员人工核对原始日志'));
-      if((['sending','accepted','unknown'].includes(result.status)||result.status==='failed'&&!result.safeToRetry)&&result.origin==='manual'){
+      if((['sending','accepted','unknown'].includes(result.status)||result.status==='failed'&&!result.safeToRetry)&&(review||result.origin==='manual')){
         const check=button('只读核对中转记录',async()=>{check.disabled=true;error.hidden=true;try{const fresh=await api('/api/notifications/questionnaire/reconcile',{method:'POST',body:{jobId:result.id}});if(dialog.open)showResult(host,fresh);}catch(e){showError(e);}finally{check.disabled=false;}},'button small');host.append(check);
         if(result.recordId&&result.status!=='sending')host.append(button('核对平台执行结果',()=>verification(host,result),'button small'));
       }
-      if(result.status==='failed'&&result.safeToRetry)host.append(button('重新核对后重试',load,'button small'));
+      if(!review&&result.status==='failed'&&result.safeToRetry)host.append(button('重新核对后重试',load,'button small'));
       host.append(link('查看异常与审计','#/anomalies?version='+encodeURIComponent(item.versionId),'row-link'));
     }
     function verification(host,result){
@@ -77,6 +77,13 @@ export function setupQuestionnaire({api,node,button,link,formatDate}) {
         if(dialog.open)showResult(host,value);
       }catch(e){showError(e);}finally{busy=false;save.disabled=false;}});
     }
-    void load();
+    if(review){
+      head.querySelector('h2').textContent='核对'+(review.kind==='reminder'?'提醒':'问卷')+'发送结果';
+      dialog.setAttribute('aria-label',head.querySelector('h2').textContent);
+      const results=node('section','questionnaire-results');
+      body.append(node('p',null,item.code+' · '+item.title+' · '+item.person),results,error);
+      dialog.addEventListener('close',()=>afterReview?.(),{once:true});
+      showResult(results,review);
+    }else void load();
   };
 }
