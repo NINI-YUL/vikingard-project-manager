@@ -1,6 +1,10 @@
 import {randomUUID} from 'node:crypto';
 import {nextCollectionAt,dayOf} from './management-engine.mjs';
 
+export function nextRetry(failures){
+  const minutes=[1,5,30][failures.length-1];
+  return minutes==null?null:new Date(+failures[0]+minutes*60000);
+}
 const weekdays = time => Array.from({length:7},(_,i)=>({day:i+1,time}));
 export function deadlines(start,calendar) {
   const day=dayOf(start);
@@ -9,12 +13,33 @@ export function deadlines(start,calendar) {
   const escalate=nextCollectionAt(day+'T23:59:59+08:00',weekdays('09:30'),calendar);
   return {remind,escalate};
 }
+export async function missedInitials(client,versionId,now,workItemId=null){
+  const result=await client.query(`WITH latest AS (
+    SELECT DISTINCT ON (after_value->>'workItemId') id::text AS decision_id,after_value AS data,reason,
+      (after_value->>'slot')::timestamptz AS slot
+    FROM audit_events WHERE action='collection.decision' AND after_value->>'versionId'=$1
+      AND ($3::text IS NULL OR after_value->>'workItemId'=$3) AND after_value->>'slot' IS NOT NULL
+    ORDER BY after_value->>'workItemId',(after_value->>'slot')::timestamptz DESC,audit_events.id DESC)
+    SELECT w.id,decision_id,slot,data->>'personId' AS person_id FROM latest JOIN work_items w ON w.id::text=data->>'workItemId'
+    WHERE w.managed_version_id::text=$1 AND reason='超过30分钟，跳过执行者通知'
+      AND data->>'kind'='initial' AND data->>'due'=data->>'slot' AND slot+interval '30 minutes'<$2
+      AND (NOT data ? 'personId' OR data->>'executor'=w.executor_source_id)
+      AND NOT EXISTS (SELECT FROM collection_requests WHERE work_item_id=w.id AND (closed_at IS NULL OR closed_at>=slot))
+      AND NOT EXISTS (SELECT FROM notification_jobs WHERE work_item_id=w.id AND planned_at>=slot)
+      AND NOT EXISTS (SELECT FROM valid_feedback_history WHERE work_item_id=w.id AND submitted_at>=slot)`,[versionId,now,workItemId]);
+  return new Map(result.rows.map(r=>[r.id,r]));
+}
 export async function recordDecision(client,versionId,reason,data={}) {
   await client.query("INSERT INTO audit_events(action,after_value,reason) VALUES('collection.decision',$1,$2)",[{versionId,...data},reason]);
 }
 export async function closeRound(client,round,outcome,now,reason) {
-  const closed=await client.query('UPDATE collection_requests SET closed_at=$2,outcome=$3 WHERE id=$1 AND closed_at IS NULL RETURNING work_item_id',[round.id,now,outcome]);
-  if(closed.rowCount)await recordDecision(client,round.versionId,reason,{requestId:round.id,workItemId:closed.rows[0].work_item_id,outcome});
+  await client.query(`WITH changed AS (
+    UPDATE collection_requests SET closed_at=COALESCE(closed_at,$2),outcome=$3
+    WHERE id=$1 AND (closed_at IS NULL OR outcome='escalation_pending' AND outcome<>$3)
+    RETURNING id,work_item_id,outcome)
+    INSERT INTO audit_events(action,after_value,reason)
+    SELECT 'collection.decision',jsonb_build_object('versionId',$4::uuid,'requestId',id,'workItemId',work_item_id,'outcome',outcome),$5 FROM changed`,
+    [round.id,now,outcome,round.versionId,reason]);
 }
 export async function openRound(client,target,state,now) {
   const row=(await client.query('SELECT * FROM collection_requests WHERE work_item_id=$1 AND closed_at IS NULL FOR UPDATE',[target.workItemId])).rows[0];

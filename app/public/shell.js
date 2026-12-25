@@ -685,6 +685,7 @@ async function route() {
   document.body.classList.toggle('v2-page', ['versions', 'versionDetail', 'requirements', 'config', 'people', 'anomalies', 'history'].includes(current.name));
   document.body.classList.toggle('config-page', current.name === 'config');
   setNav(current);
+  void updateFollowBadge();
   syncVersionSelect(current);
   syncFunctionFilter(current);
   const view = $('view');
@@ -2120,6 +2121,17 @@ function anomaliesFor(force = false) {
   return state.anomalies;
 }
 
+async function updateFollowBadge() {
+  const actor = state.actor, revision = state.routeRevision, badge = $('follow-badge');
+  if (!['admin','owner'].includes(actor?.role)) { badge.hidden = true; return; }
+  const result = await api('/api/notifications/collection?follow=count').catch(() => null);
+  if (state.actor !== actor || revision !== state.routeRevision) return;
+  const count = result?.count;
+  badge.hidden = count === 0;
+  badge.textContent = Number.isInteger(count) ? '待跟进 ' + count : '待跟进未加载';
+}
+if (typeof document !== 'undefined') setInterval(() => { if (!document.hidden && state.actor) void updateFollowBadge(); }, 60000);
+
 function updateAnomalyBadge() {
   const actor = state.actor, request = anomaliesFor();
   request.then(data => {
@@ -2165,6 +2177,51 @@ function openDeletionReview(version, item, action) {
   document.body.append(dialog); dialog.showModal();
 }
 
+function escalationReview(entry) {
+  const block = node('details', 'card');
+  const title = node('summary', 'section-title', '管理员汇总待核对 · ' + entry.display_name + ' · ' + entry.snapshot.length + ' 张工单');
+  block.append(title, node('p', 'note', new Date(entry.created_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) + ' 北京时间 · ' + (entry.status === 'unknown' ? '结果未知' : '发送失败')));
+  for (const task of entry.snapshot) block.append(node('p', null, task.number + ' ' + task.title));
+  const fields = node('div', 'anomaly-filters');
+  const field = (name, control) => {
+    const label = node('label');
+    label.append(node('span', null, name), control);
+    fields.append(label);
+    return control;
+  };
+  const result = field('执行结果', node('select'));
+  result.append(new Option('请选择', ''), new Option('平台执行成功', 'sent'), new Option('确认失败', 'failed'));
+  const execution = field('执行记录编号', node('input'));
+  const reason = field('核对依据', node('input'));
+  execution.maxLength = 120;
+  reason.maxLength = 300;
+  const checked = node('input');
+  checked.type = 'checkbox';
+  const confirm = node('label');
+  confirm.append(checked, ' 已核对原始执行记录，登记结果不会重发');
+  const feedback = node('p', 'note');
+  feedback.setAttribute('role', 'status');
+  const save = button('登记结果', async () => {
+    if (!checked.checked || !result.value || !reason.value.trim() || !execution.value.trim()) {
+      feedback.textContent = '请填写执行结果、编号和依据，并确认已核对。';
+      return;
+    }
+    save.disabled = true;
+    try {
+      await api('/api/notifications/escalations', { method: 'POST', body: { id: entry.id, executionId: execution.value.trim(), reason: reason.value.trim(), result: result.value, confirmed: true } });
+      state.anomalies = null;
+      void route();
+    } catch (error) {
+      feedback.textContent = error.message;
+      save.disabled = false;
+    }
+  });
+  block.append(fields, confirm, save, feedback);
+  return block;
+}
+
+import {renderCollection} from './collection-ui.js';
+
 async function renderAnomalies(current, view) {
   setTitle('异常与审计', '');
   const revision = state.routeRevision, live = () => state.actor && revision === state.routeRevision;
@@ -2183,13 +2240,28 @@ async function renderAnomalies(current, view) {
   const page = node('div', 'anomaly-page');
   const toolbar = node('div', 'anomaly-toolbar'), tabs = node('div', 'action-tabs');
   tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', '异常与审计');
-  for (const [key, label] of [['pending', '待处理异常'], ['audit', '审计记录']]) {
-    const active = audit === (key === 'audit');
-    const tab = button(label, () => go({ tab: key === 'audit' ? 'audit' : '', kind: '', from: '', to: '' }), 'action-tab' + (active ? ' active' : ''));
+  const collection = isAdmin && current.tab === 'collection';
+  const options = [['pending', '待处理异常'], ['audit', '审计记录']];
+  if (isAdmin) options.push(['collection', '反馈采集']);
+  for (const [key, label] of options) {
+    const active = key === (collection ? 'collection' : audit ? 'audit' : 'pending');
+    const tab = button(label, () => go({ tab: key === 'pending' ? '' : key, kind: '', from: '', to: '' }), 'action-tab' + (active ? ' active' : ''));
     tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(active)); tabs.append(tab);
   }
   const retry = button('刷新', () => { state.anomalies = null; void route(); }, 'button small');
   toolbar.append(tabs, retry); page.append(toolbar); view.replaceChildren(page);
+  if (collection) {
+    page.classList.add('collection-page');
+    return renderCollection({page, api, node, button, link, formatDate, live, escalationReview, version: current.versionId});
+  }
+  if (isAdmin && !audit) {
+    const reviews = await api('/api/notifications/escalations').catch(() => {
+      if (live()) page.append(emptyCard('管理员汇总核对记录加载失败，请刷新重试。'));
+      return [];
+    });
+    if (!live()) return;
+    for (const entry of reviews) page.append(escalationReview(entry));
+  }
   if (audit && !isAdmin) { page.append(emptyCard('审计记录仅系统管理员及所有者可查看。')); return; }
   if (audit && current.offset) scope.set('offset', current.offset);
   const data = audit || scope.size ? await api('/api/anomalies' + (audit ? '/audit' : '') + '?' + scope) : await anomaliesFor(true);

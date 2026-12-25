@@ -63,7 +63,7 @@ export async function readProgressFeedback(pool,actor,{corpId,versionId,workItem
 }
 
 // Notification writers reuse this projection under the permission and version locks.
-export async function progressFeedbackFromClient(client,actor,{corpId,versionId,workItemId=null},now=new Date()) {
+export async function progressFeedbackFromClient(client,actor,{corpId,versionId,workItemId=null,includeSchedule=false},now=new Date()) {
     if(actor.id===scheduledActor)await authorizeSync(client,versionId,actor.id,false);
     else await requireCurrentRole(client,actor.id,'viewer',false);
     const currentRole=actor.id===scheduledActor?null:(await client.query('SELECT role FROM access_grants WHERE person_id=$1',[actor.id])).rows[0]?.role;
@@ -109,7 +109,7 @@ export async function progressFeedbackFromClient(client,actor,{corpId,versionId,
         else if(now>=(round.remind_at??round.escalate_at))followUp=valid?'本轮反馈未更新':'未反馈';
         else followUp=valid?'等待更新':'等待反馈';
       }
-      return {...row,followUp,canPushQuestionnaire:['owner','admin'].includes(currentRole)&&row.collectionStatus==='需要采集',nextCollection:row.collectionStatus==='需要采集'?collectionTimes.get(root?.id)??{at:null,reason:'所属需求的采集规则待确认'}:null};
+      return {...row,followUp,canPushQuestionnaire:['owner','admin'].includes(currentRole)&&row.collectionStatus==='需要采集',...(includeSchedule&&row.riskApplicable&&row.collectionStatus!=='无需采集'?{reportSchedule:collectionTimes.get(root?.id)}:{}),nextCollection:row.collectionStatus==='需要采集'?collectionTimes.get(root?.id)??{at:null,reason:'所属需求的采集规则待确认'}:null};
     });
-    return {versionId,...(actor.id===scheduledActor?{calendar:management.calendar}:{}),items:rows,unknownCount:rows.filter(r=>r.riskLevel==='未知'&&management.items.find(i=>i.id===r.workItemId)?.kind==='professional').length,calculatedAt:now};
+    return {versionId,...(includeSchedule||actor.id===scheduledActor?{calendar:management.calendar}:{}),items:rows,unknownCount:rows.filter(r=>r.riskLevel==='未知'&&management.items.find(i=>i.id===r.workItemId)?.kind==='professional').length,calculatedAt:now};
 }

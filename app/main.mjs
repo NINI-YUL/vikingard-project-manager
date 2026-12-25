@@ -19,6 +19,7 @@ try {
   await pool.query('SELECT state FROM current_feedback LIMIT 0');
   await pool.query("SELECT 'forget_discarded_feedback(uuid,text[])'::regprocedure");
   await pool.query('SELECT status,origin,provider_record_id FROM notification_jobs LIMIT 0');
+  await pool.query('SELECT reviewed_by FROM collection_escalations LIMIT 0');
   await pool.query('SELECT scanned_at FROM collection_schedule LIMIT 0');
   await pool.query('SELECT fingerprint FROM notification_confirmations LIMIT 0');
   await pool.query('SELECT id FROM actual_time_corrections LIMIT 0');

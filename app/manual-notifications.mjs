@@ -1,5 +1,5 @@
 import {scheduledActor,authorizeSync} from './version-source.mjs';
-import {openRound,onResult} from './collection-rounds.mjs';
+import {missedInitials,openRound,onResult} from './collection-rounds.mjs';
 import {randomUUID} from 'node:crypto';
 import {transaction,digest} from './database.mjs';
 import {canonical} from './source-history.mjs';
@@ -16,12 +16,12 @@ function deadlineText(at) {
   return parts.year+'-'+parts.month+'-'+parts.day+' '+parts.hour+':'+parts.minute;
 }
 async function versionLock(client,versionId) {
-  if(!(await client.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS locked',['version:'+versionId])).rows[0].locked)throw new Denied(409,'版本正在同步或处理通知，请稍后核对');
+  if(!(await client.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS locked',['version:'+versionId])).rows[0].locked)throw Object.assign(new Denied(409,'版本正在同步或处理通知，请稍后核对'),{versionBusy:true});
 }
 async function audit(client,actorId,action,jobId,versionId,after) {
   await client.query('INSERT INTO audit_events(actor_id,action,after_value,reason) VALUES($1,$2,$3,$4)',[actorId,action,{jobId,versionId,...after},'单工单反馈问卷；保留已有有效反馈']);
 }
-async function jobView(client,job) {
+export async function jobView(client,job) {
   if(!job)return null;
   const attempt=(await client.query('SELECT id,result,attempted_at,detail,evidence FROM notification_attempts WHERE job_id=$1 ORDER BY attempted_at DESC,id DESC LIMIT 1',[job.id])).rows[0];
   const stale=job.status==='sending'&&Date.now()-new Date(job.updated_at).getTime()>60000;
@@ -48,12 +48,34 @@ async function context(client,actor,{corpId,versionId,workItemId,now=new Date()}
   const facts={message,receiver,binding,feedbackId:item.latestValidFeedback?.id??null,latest:latest?{id:latest.id,status:latest.status,updatedAt:latest.updated_at,attemptId:last?.attemptId}:null};
   return {message,receiver,item,last,blocked,fingerprint:hash(facts)};
 }
+async function confirmationFingerprint(client,state,target){
+  const {versionId,workItemId,skippedDecisionId}=target;
+  if(skippedDecisionId===undefined)return state.fingerprint;
+  const missed=(await missedInitials(client,versionId,new Date(),workItemId)).get(workItemId);
+  if(target.retryJobId!==undefined||state.blocked||!missed||missed.decision_id!==skippedDecisionId||
+    missed.person_id&&missed.person_id!==state.receiver.person_id)
+    throw new Denied(409,'该跳过记录已不可补发，请刷新反馈采集列表');
+  return 'skip:'+skippedDecisionId+':'+state.fingerprint;
+}
+async function retryRound(client,state,retryJobId){
+  const job=state.last;
+  if(!uuid(retryJobId)||job?.id!==retryJobId||job.status!=='failed'||!job.safeToRetry||state.blocked)
+    throw new Denied(409,'该通知不符合补发条件，请刷新列表');
+  const prior=(await client.query(`SELECT r.* FROM notification_jobs n JOIN collection_requests r ON r.id=n.request_id
+    WHERE n.id=$1 AND n.kind='initial' AND NOT EXISTS(SELECT 1 FROM collection_requests later
+      WHERE later.work_item_id=r.work_item_id AND later.started_at>r.started_at)`,[job.id])).rows[0];
+  if(!prior||prior.person_id!==state.receiver.person_id||prior.executor_source_id!==state.receiver.executor_source_id||
+    prior.sent_at||prior.outcome&&prior.outcome!=='failed'||Date.parse(state.item.latestValidFeedback?.submittedAt)>=+prior.started_at)
+    throw new Denied(409,'执行者、轮次或反馈已变化，请刷新列表');
+  return prior;
+}
 export async function previewQuestionnaire(pool,actor,target,provider) {
   if(!uuid(target.versionId)||!uuid(target.workItemId))throw new Denied(400,'通知对象不合法');
   return transaction(pool,async client=>{
     await requireCurrentRole(client,actor.id,'admin');await versionLock(client,target.versionId);
     const binding=provider.settings(),state=await context(client,actor,target,binding),confirmationId=randomUUID();
-    await client.query('INSERT INTO notification_confirmations(id,actor_id,work_item_id,version_id,fingerprint) VALUES($1,$2,$3,$4,$5)',[confirmationId,actor.id,target.workItemId,target.versionId,state.fingerprint]);
+    if(target.retryJobId!==undefined)await retryRound(client,state,target.retryJobId);
+    await client.query('INSERT INTO notification_confirmations(id,actor_id,work_item_id,version_id,fingerprint,retry_job_id) VALUES($1,$2,$3,$4,$5,$6)',[confirmationId,actor.id,target.workItemId,target.versionId,await confirmationFingerprint(client,state,target),target.retryJobId??null]);
     return {confirmationId,message:state.message,lastResult:state.last,canSend:!state.blocked,blockingReason:state.blocked?'已有发送中、待核对或不可安全重试的记录；请先核对原通知结果':null,expiresInSeconds:600,receiptMode:binding.receiptWriteback?'writeback':'operator',receiptNote:binding.receiptWriteback?'系统自动核对新通知的发送节点回写。受理不代表发送成功，发送成功不代表已读。':'平台执行结果目前由管理员查看原始日志后核对；写表成功仅表示受理，不代表发送成功或已读'};
   });
 }
@@ -67,7 +89,7 @@ async function saveResult(client,actor,job,result,action='notification.manual.re
   await client.query('INSERT INTO notification_attempts(id,job_id,result,actor_id,provider_ref,detail,evidence) VALUES($1,$2,$3,$4,$5,$6,$7)',[randomUUID(),job.id,result.status,actor?.id??null,result.recordId??job.provider_record_id??null,result.detail??detail,evidence]);
   const saved=(await client.query('UPDATE notification_jobs SET status=$2,provider_record_id=COALESCE($3,provider_record_id),safe_to_retry=$4,updated_at=clock_timestamp() WHERE id=$1 RETURNING *',[job.id,result.status,result.recordId??null,result.status==='failed'&&result.safeToRetry===true])).rows[0];
   await audit(client,actor?.id??null,action,job.id,job.message_snapshot.versionId,{status:result.status,...evidence});
-  await onResult(client,saved);
+  if(!result.keepRound)await onResult(client,saved);
   return jobView(client,saved);
 }
 export async function sendQuestionnaire(pool,actor,{confirmationId},provider,corpId) {
@@ -80,7 +102,16 @@ export async function sendQuestionnaire(pool,actor,{confirmationId},provider,cor
     if(new Date(confirmation.expires_at)<new Date())throw new Denied(409,'发送确认已过期，请重新打开确认窗口');
     await versionLock(client,confirmation.version_id);
     const binding=provider.settings(),target={versionId:confirmation.version_id,workItemId:confirmation.work_item_id,corpId},state=await context(client,actor,target,binding);
-    if(state.blocked||state.fingerprint!==confirmation.fingerprint)throw new Denied(409,'工单、收件人或最近发送结果已变化，请重新确认');
+    if(confirmation.fingerprint.startsWith('skip:'))target.skippedDecisionId=confirmation.fingerprint.split(':')[1];
+    if(state.blocked||await confirmationFingerprint(client,state,target)!==confirmation.fingerprint)throw new Denied(409,'工单、收件人或最近发送结果已变化，请重新确认');
+    if(confirmation.retry_job_id){
+      const prior=await retryRound(client,state,confirmation.retry_job_id);
+      if(prior.outcome==='failed'){
+        const reopened=await client.query("UPDATE collection_requests SET closed_at=NULL,outcome=NULL WHERE id=$1 AND outcome='failed' RETURNING id",[prior.id]);
+        if(!reopened.rowCount)throw new Denied(409,'补发轮次已变化，请重新核对');
+      }
+      target.requestId=prior.id;
+    }
     return claimJob(client,actor,target,state,binding,confirmationId);
   });
   return deliver(pool,actor,claim,provider);
@@ -89,13 +120,13 @@ async function claimJob(client,actor,target,state,binding,key,kind='initial') {
   const manual=actor.id!==scheduledActor,origin=manual?'manual':'scheduled',actorId=manual?actor.id:null;
   const now=target.now??new Date();
   const round=await openRound(client,target,state,now);
-  if(!manual&&target.requestId&&target.requestId!==round.id)throw new Denied(409,'采集轮次已变化');
+  if(target.requestId&&target.requestId!==round.id)throw new Denied(409,'采集轮次已变化');
   const job=(await client.query(`INSERT INTO notification_jobs(id,work_item_id,kind,recipient_person_id,recipient_union_id,form_url,due_at,status,source_key,origin,actor_id,message_snapshot,delivery_binding,request_id,planned_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,'sending',$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
     [randomUUID(),target.workItemId,kind,state.receiver.person_id,state.receiver.union_id,state.message.formUrl,state.message.dueAt,key,origin,actorId,state.message,binding,round.id,now])).rows[0];
   if(manual)await client.query('UPDATE notification_confirmations SET job_id=$2 WHERE id=$1',[key,job.id]);
   await client.query("INSERT INTO notification_attempts(id,job_id,result,actor_id,detail) VALUES($1,$2,'sending',$3,'发送请求已登记，尚未确认渠道结果')",[randomUUID(),job.id,actorId]);
-  await audit(client,actorId,'notification.'+origin+'.request',job.id,target.versionId,{recipientPersonId:state.receiver.person_id,origin,requestId:round.id,kind});
+  await audit(client,actorId,'notification.'+origin+'.request',job.id,target.versionId,{recipientPersonId:state.receiver.person_id,origin,requestId:round.id,kind,skippedDecisionId:target.skippedDecisionId});
   return {job,target,fingerprint:state.fingerprint};
 }
 export async function scheduledQuestionnaire(pool,target,provider,kind,key) {
@@ -120,11 +151,20 @@ async function deliver(pool,actor,claim,provider) {
       await authorizeSync(client,claim.target.versionId,actor.id);await versionLock(client,claim.target.versionId);
       const state=await context(client,actor,claim.target,provider.settings(),{excludeJobId:claim.job.id});
       if(state.blocked||state.fingerprint!==claim.fingerprint)throw new Denied(409,'发送前资格变化');
+      const expired=()=>claim.target.expiresAt!=null&&+claim.target.clock()>claim.target.expiresAt;
+      if(expired())return saveResult(client,null,claim.job,{status:'cancelled',detail:'已超出30分钟窗口，取消投递'});
       submitted=true;
-      let result;try {result=await provider.send(claim.job);}catch {result={status:'unknown'};}
+      let result;try {result=await provider.send(claim.job,expired);}catch {result={status:'unknown'};}
       return saveResult(client,actor.id===scheduledActor?null:actor,claim.job,result);
     });
-  } catch {
+  } catch(error) {
+    if(actor.id===scheduledActor&&!submitted){
+      await transaction(pool,async client=>{
+        await client.query("UPDATE notification_jobs SET source_key=source_key||':'||id WHERE id=$1",[claim.job.id]);
+        await saveResult(client,null,claim.job,{status:'cancelled',keepRound:!!claim.target.requestId,detail:error.versionBusy?'版本占用，尚未提交，保留时点重试':'发送前资格变化，取消本次声明'});
+      });
+      throw error;
+    }
     // The durable claim survives a crash or failed commit after a possible external write.
     return transaction(pool,client=>saveResult(client,actor.id===scheduledActor?null:actor,claim.job,{status:submitted?'unknown':'cancelled'}));
   }

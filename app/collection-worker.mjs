@@ -4,17 +4,18 @@ import {refreshFeedbackVersions} from './feedback.mjs';
 import {progressFeedbackFromClient} from './progress-feedback.mjs';
 import {nextCollectionAt} from './management-engine.mjs';
 import {scheduledQuestionnaire,reconcilePendingReceipts} from './manual-notifications.mjs';
-import {closeRound,deadlines,recordDecision} from './collection-rounds.mjs';
+import {closeRound,deadlines,recordDecision,nextRetry} from './collection-rounds.mjs';
 import {escalate} from './collection-escalation.mjs';
 
 const minute=60000, actor={id:scheduledActor};
-const retryDelays=[1,5,30];
+
 
 function latestSlot(row,calendar,from,now,missed){
-  if(!row.nextCollection?.schedules)return null;
+  const schedules=(row.nextCollection??(row.collectionStatus==='暂无法采集'?row.reportSchedule:null))?.schedules;
+  if(!schedules)return null;
   let slot=null,at=from;
   while(true){
-    const next=nextCollectionAt(at,row.nextCollection.schedules,calendar);
+    const next=nextCollectionAt(at,schedules,calendar);
     if(!next||Date.parse(next)>+now)return slot;
     if(slot&&missed)missed.push(slot);
     slot=new Date(next);
@@ -27,30 +28,38 @@ async function rounds(pool,versionId){
     EXISTS(SELECT 1 FROM notification_jobs j WHERE j.request_id=r.id AND j.kind='reminder' AND j.status='sent') AS reminded,
     EXISTS(SELECT 1 FROM notification_jobs j WHERE j.request_id=r.id AND (j.status IN ('sending','accepted','unknown') OR j.status='failed' AND NOT j.safe_to_retry)) AS blocked
     FROM collection_requests r JOIN work_items w ON w.id=r.work_item_id
-    WHERE w.managed_version_id=$1 AND r.closed_at IS NULL`,[versionId])).rows;
+    WHERE w.managed_version_id=$1 AND (r.closed_at IS NULL OR r.outcome='escalation_pending')`,[versionId])).rows;
 }
 async function project(pool,opts,versionId,now){
-  return transaction(pool,client=>progressFeedbackFromClient(client,actor,{corpId:opts.corpId,versionId},now));
+  return transaction(pool,client=>progressFeedbackFromClient(client,actor,{corpId:opts.corpId,versionId,includeSchedule:true},now));
 }
 async function processVersion(pool,opts,version,now,summary){
   const {id:versionId,scanned_at:from}=version;
   const {items,calendar}=await project(pool,opts,versionId,now);
   const open=await rounds(pool,versionId);
   const executors=(await pool.query('SELECT id,executor_source_id FROM work_items WHERE managed_version_id=$1',[versionId])).rows;
-  const pending=new Map(open.map(r=>[r.work_item_id,r]));
+  const pending=new Map(open.filter(r=>!r.closed_at).map(r=>[r.work_item_id,r]));
   for(const r of open){
     const row=items.find(i=>i.workItemId===r.work_item_id);
     if(row?.collectionStatus!=='需要采集'||r.executor_source_id!==r.executor||row.actualExecutorId!==r.person_id){
       await closeRound(pool,r,'ineligible',now,'任务、执行者或采集资格变化');
     }else if(Date.parse(row.latestValidFeedback?.submittedAt)>=+r.started_at){
+      if(!r.closed_at)pending.delete(r.work_item_id);
       await closeRound(pool,r,'answered',now,'已采用本轮有效反馈');
-    }else continue;
+    }else {
+      if(opts.provider.sendSummary&&r.outcome==='escalation_pending')summary.push({...r,number:row.workItemNumber});
+      continue;
+    }
     r.closed_at=now;
   }
   for(const row of items){
     const id=row.workItemId,r=pending.get(id),missed=[],slot=latestSlot(row,calendar,from,now,missed);
     const log=(reason,data={})=>recordDecision(pool,versionId,reason,{workItemId:id,slot,...data});
     if(missed.length)await log('停机跨过多个采集时点，较早时点不补发',{missed});
+    if(row.collectionStatus!=='需要采集'){
+      if(slot)await log(row.collectionStatusReason,{skipped:true});
+      continue;
+    }
     if(r&&slot)await log('已有采集轮次，跳过重叠时点');
     if(r?.closed_at||!r&&!slot)continue;
     let kind='initial',due=slot,attempt=0;
@@ -66,33 +75,42 @@ async function processVersion(pool,opts,version,now,summary){
             await pool.query('UPDATE collection_requests SET reminder_skipped=true WHERE id=$1',[r.id]);
             await log('已到升级时间，跳过遗漏提醒',{remind});
           }
-          summary.push({...r,number:row.workItemNumber});continue;
+          if(opts.provider.sendSummary)summary.push({...r,number:row.workItemNumber});
+          else await closeRound(pool,r,'escalation_pending',now,'本轮尚无有效反馈，已列入网站待跟进');
+          continue;
         }
         if(!remind||r.reminder_skipped||+now<Date.parse(remind)||jobs.some(j=>j.kind==='reminder'&&j.status==='sent'))continue;
         kind='reminder';due=new Date(remind);
       }else due=r.started_at;
       const failures=jobs.filter(j=>j.origin==='scheduled'&&j.kind===kind&&j.status==='failed'&&j.safe_to_retry);
       attempt=failures.length;
-      if(attempt>retryDelays.length){
+      const retry=nextRetry(failures.map(j=>j.planned_at));
+      if(attempt&&!retry){
         if(kind==='initial')await closeRound(pool,r,'failed',now,'首发重试已用尽');
         else await pool.query('UPDATE collection_requests SET reminder_skipped=true WHERE id=$1',[r.id]);
         await log('确认未送出，三次重试已用尽');continue;
       }
-      if(attempt)due=new Date(+failures[0].planned_at+minute*retryDelays[attempt-1]);
-      if(attempt&&+now-Number(failures[0].planned_at)<minute*retryDelays[attempt-1])continue;
+      if(retry&&now<retry)continue;
+      if(retry)due=retry;
     }else if(Date.parse(row.latestValidFeedback?.submittedAt)>=+slot){
       await log('采集时点后已有有效反馈');continue;
     }
-    if(now-due>30*minute){
+    const expiresAt=+due+30*minute;
+    const dispatchTime=opts.clock();
+    if(+dispatchTime>expiresAt){
       if(r&&kind==='initial')await closeRound(pool,r,'failed',now,'首发重试已超时');
       else if(r)await pool.query('UPDATE collection_requests SET reminder_skipped=true WHERE id=$1',[r.id]);
-      await log('超过30分钟，跳过执行者通知',{kind,due});continue;
+      await log('超过30分钟，跳过执行者通知',{kind,due,personId:row.actualExecutorId,executor:executors.find(e=>e.id===id)?.executor_source_id});continue;
     }
-    const target={versionId,corpId:opts.corpId,workItemId:id,personId:row.actualExecutorId,now,
+    const target={versionId,corpId:opts.corpId,workItemId:id,personId:row.actualExecutorId,now:dispatchTime,expiresAt,clock:opts.clock,
       executor:executors.find(e=>e.id===id)?.executor_source_id,requestId:r?.id,since:r?.started_at??slot};
     try{
       await scheduledQuestionnaire(pool,target,opts.provider,kind,[kind,r?.id??slot.toISOString(),attempt].join(':'));
     }catch(error){
+      if(error.versionBusy){
+        await log('版本暂时占用，保留原时点等待重试',{kind,due});
+        throw error;
+      }
       if(error.status!==409)throw error;
       await log('通知资格变化或已有发送记录',{kind});
     }
@@ -106,7 +124,7 @@ async function scan(pool,opts,now){
     FROM identity_mappings i WHERE i.person_id=e.person_id AND i.corp_id=$1 AND e.status='sending'`,[corpId,now]);
   const exited=(await pool.query(`SELECT r.id,v.id AS "versionId" FROM collection_requests r
     JOIN work_items w ON w.id=r.work_item_id JOIN managed_versions v ON v.id=w.managed_version_id
-    JOIN source_projects p ON p.id=v.source_project_id WHERE p.corp_id=$1 AND r.closed_at IS NULL
+    JOIN source_projects p ON p.id=v.source_project_id WHERE p.corp_id=$1 AND (r.closed_at IS NULL OR r.outcome='escalation_pending')
     AND (v.lifecycle<>'enrolled' OR v.resume_pending)`,[corpId])).rows;
   for(const r of exited)await closeRound(pool,r,'ineligible',now,'版本已退出日常管理');
   const versions=(await pool.query(`SELECT v.id,c.scanned_at,c.read_at,c.error_reason,
@@ -127,7 +145,7 @@ async function scan(pool,opts,now){
     if(!v.sources.length){await failed(v,'未启用反馈来源，自动采集暂停');continue;}
     try{
       const active=await rounds(pool,v.id);
-      const due=active.some(r=>!r.blocked&&(!r.sent_at||r.escalate_at<=now||r.remind_at&&!r.reminded&&!r.reminder_skipped&&r.remind_at<=now));
+      const due=active.some(r=>(!r.closed_at||provider.sendSummary)&&!r.blocked&&(!r.sent_at||r.escalate_at<=now||r.remind_at&&!r.reminded&&!r.reminder_skipped&&r.remind_at<=now));
       if(!opts.recovery&&v.read_at&&now-v.read_at<15*minute&&!due&&!v.error_reason){
         const view=await project(pool,opts,v.id,now);
         if(!view.items.some(row=>latestSlot(row,view.calendar,v.scanned_at,now))){
@@ -149,14 +167,17 @@ async function scan(pool,opts,now){
         if(opts.recovery||v.error_reason||now-v.scanned_at>minute*2)
           await recordDecision(pool,v.id,'恢复补读完成，已重新核对资格',{from:v.scanned_at,to:now});
         await pool.query('UPDATE collection_schedule SET scanned_at=$2,read_at=$2,error_reason=NULL WHERE version_id=$1',[v.id,now]);
-      }catch{await failed(v,'通知渠道或调度处理失败，保留进度待恢复');}
+      }catch(error){await failed(v,error.versionBusy?'版本占用，等待窗口内重试':'通知渠道或调度处理失败，保留进度待恢复');}
     }
   }
   if(summary.length)await escalate(pool,opts,summary,now);
 }
 
 // Hold a session lock across independent commits. A crash releases it without losing durable claims.
-export async function runCollection(pool,opts,now=new Date()){
+export async function runCollection(pool,opts,now){
+  const clock=opts.clock??(now?()=>now:()=>new Date());
+  now??=clock();
+  opts={...opts,clock};
   const lock=await pool.connect(),key='feedback-collection:'+opts.corpId;
   try{
     if(!(await lock.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS ok',[key])).rows[0].ok)return false;
