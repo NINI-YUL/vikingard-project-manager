@@ -23,6 +23,7 @@ try {
   await pool.query('SELECT scanned_at FROM collection_schedule LIMIT 0');
   await pool.query('SELECT fingerprint FROM notification_confirmations LIMIT 0');
   await pool.query('SELECT id FROM actual_time_corrections LIMIT 0');
+  await pool.query('SELECT id FROM work_supplements LIMIT 0');
   await pool.query('SELECT manual_deletion FROM work_items LIMIT 0');
   await pool.query('SELECT position FROM people LIMIT 0');
   await pool.query('SELECT snapshot FROM anomaly_events LIMIT 0');

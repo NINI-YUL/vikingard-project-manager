@@ -51,7 +51,8 @@ async function inspect(client,id){
  const closure=(await client.query('SELECT outcome,archive_selected,closed_at FROM version_closures WHERE managed_version_id=$1',[id])).rows[0]??null;
  const managementRevision=(await client.query('SELECT revision FROM management_state WHERE id=1')).rows[0].revision;
  const correctionState=(await client.query('SELECT id,active FROM actual_time_corrections WHERE managed_version_id=$1 ORDER BY id',[id])).rows;
- const evidence={version,items,rules,calendar,openIssues,risks,closure,managementRevision,correctionState};
+ const supplements=(await client.query('SELECT * FROM work_supplements WHERE managed_version_id=$1 AND revoked_at IS NULL ORDER BY id',[id])).rows;
+ const evidence={supplements,version,items,rules,calendar,openIssues,risks,closure,managementRevision,correctionState};
  return {version,closure,hasManagementData:used,trustworthy:version.last_status==='succeeded'&&!!version.last_success_at,legacy,risks,critical,anomalies,rules,resolvedRules:effectiveRules(rules.filter(r=>r.scope!=='requirement')),token:digest(JSON.stringify(evidence)),evidence};
 }
 export async function lifecyclePreview(pool,actor,id){return transaction(pool,async client=>{await requireCurrentRole(client,actor.id,'admin');const {evidence,...result}=await inspect(client,id);return result;});}

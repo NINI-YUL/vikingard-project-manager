@@ -4,6 +4,7 @@ import {Denied,requireRole,requireCurrentRole} from './security.mjs';
 import {managementResultsFromClient} from './management.mjs';
 import {actualStages,roundKey,datePair,orderedPair,actualValue,correctTiming} from './actual-time-engine.mjs';
 
+import {invalidSpan,supplementHours} from './work-supplements.mjs';
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 const fail=message=>{throw new Denied(400,message);};
 async function view(client,versionId,itemId){
@@ -11,14 +12,21 @@ async function view(client,versionId,itemId){
   const result=await managementResultsFromClient(client,versionId);
   const item=result.items.find(i=>i.id===itemId);
   if(!item)throw new Denied(404,'工单不在当前版本');
+  const supplements=(await client.query(`SELECT s.*,p.display_name AS operator FROM work_supplements s JOIN people p ON p.id=s.confirmed_by WHERE s.work_item_id=$1 ORDER BY s.confirmed_at DESC,s.id`,[itemId])).rows;
   const records=(await client.query('SELECT * FROM actual_time_corrections WHERE work_item_id=$1 ORDER BY created_at,id',[itemId])).rows;
-  const snapshot=digest(JSON.stringify({sourceSnapshotAt:result.sourceSnapshotAt,sourceRevision:result.sourceRevision,sourceSyncStatus:result.sourceSyncStatus,revision:result.revision,status:item.rawStatus,semantic:item.semantic,presence:item.sourcePresence,rounds:actualStages.map(stage=>(item.sourceTiming[stage].rounds??[]).map(r=>({anchors:r.anchors,start:r.start,end:r.end}))),records}));
+  const snapshot=digest(JSON.stringify({sourceSnapshotAt:result.sourceSnapshotAt,sourceRevision:result.sourceRevision,sourceSyncStatus:result.sourceSyncStatus,revision:result.revision,status:item.rawStatus,semantic:item.semantic,presence:item.sourcePresence,rounds:actualStages.map(stage=>(item.sourceTiming[stage].rounds??[]).map(r=>({anchors:r.anchors,start:r.start,end:r.end}))),records,supplements}));
   const history=(await client.query("SELECT a.before_value,a.after_value,a.reason,a.occurred_at,p.display_name AS actor FROM audit_events a LEFT JOIN people p ON p.id=a.actor_id WHERE a.action='actual_time.save' AND a.after_value->>'itemId'=$1 ORDER BY a.id DESC",[itemId])).rows;
-  return {snapshot,item,history,records};
+  return {snapshot,item,history,records,supplements,calendar:result.calendar,now:result.calculatedAt};
 }
 export async function readActualTime(pool,actor,versionId,itemId){
   requireRole(actor,'viewer');
-  return transaction(pool,async client=>{await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');const {records,...data}=await view(client,versionId,itemId);return data;});
+  return transaction(pool,async client=>{await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');const {records,calendar,now,...data}=await view(client,versionId,itemId);
+    for(const row of data.supplements){
+      if(row.revoked_at)continue;
+      const round=data.item.timing[row.stage].rounds.find(r=>r.key===row.round_key);
+      row.problem=invalidSpan(round,row,now);
+    }
+    return data;});
 }
 const changeKeys=['stage','roundKey','correctionId','rebind','fields','resolution'];
 function prepareChange(data,input){
@@ -89,6 +97,56 @@ export async function saveActualTime(pool,actor,versionId,itemId,input){
       await client.query('INSERT INTO audit_events(actor_id,action,before_value,after_value,reason) VALUES($1,$2,$3,$4,$5)',[actor.id,'actual_time.save',previous?{fields:previous.fields,anchors:previous.anchors,effective:current?.effective??previous.last_valid,source:current?.source??null}:null,{id:r.id,batchId,versionId,itemId,stage:r.stage,anchors:r.anchors,startAnchor:r.start_anchor,endAnchor:r.end_anchor,fields:r.fields,effective,source,active:r.active,rebind:Boolean(change.rebind),resolution:change.resolution??null,...(input.evidence?.trim()?{evidence:input.evidence.trim()}:{})},input.reason.trim()]);
     }
     return {saved:true,id:plans[0].record.id,ids:plans.map(p=>p.record.id),count:plans.length};
+  });
+}
+
+export async function changeSupplement(pool,actor,versionId,itemId,input){
+  requireRole(actor,'admin');
+  const {action,stage,roundKey:key,id,reason,evidence,snapshot,confirmed,previewToken}=input??{};
+  if(!['add','replace','revoke'].includes(action)||!actualStages.includes(stage)||typeof key!=='string'
+    ||(action==='add'?id!=null:!uuid(id)))fail('补录对象不合法');
+  if([reason,evidence].some(v=>typeof v!=='string'||!v.trim()||v.length>2000))fail('请填写原因和依据，各不超过 2000 字');
+  if(!uuid(versionId)||!uuid(itemId))fail('版本或工单标识不合法');
+  return transaction(pool,async client=>{
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['version:'+versionId]);
+    await requireCurrentRole(client,actor.id,'admin');
+    await client.query('SELECT revision FROM management_state WHERE id=1 FOR UPDATE');
+    const data=await view(client,versionId,itemId);
+    if(snapshot!==data.snapshot)throw new Denied(409,'来源、日历或补录已变化，请重新打开后核对');
+    const {item,calendar,now,supplements,records}=data;
+    if(item.kind==='requirement')fail('请在具体工单补录');
+    const active=supplements.filter(s=>!s.revoked_at);
+    const old=active.find(s=>s.id===id&&s.stage===stage&&s.round_key===key);
+    if(action!=='add'&&!old)fail('原补录已失效');
+    const before=item.timing[stage],find=span=>span.rounds.find(r=>r.key===key);
+    const round=find(before),next=active.filter(s=>s!==old);
+    let row=null;
+    if(action!=='revoke'){
+      const dates=[input.start,input.end].map(actualValue);
+      if(dates.some(d=>!d||d.length<=10))fail('请填写完整的起止日期和时间');
+      row={stage,round_key:key,starts_at:dates[0],ends_at:dates[1]};
+      if(item.sourcePresence!=='current'||!item.semantic||item.timingCorrections.some(c=>c.stage===stage&&c.pending))fail('请先核对工单来源和轮次');
+      const problem=invalidSpan(round,row,now);
+      if(problem)fail(problem);
+      next.push(row);
+    }
+    const after=correctTiming(item.sourceTiming,records.filter(r=>r.active),{calendar,now,supplements:next}).timing[stage];
+    const delta=(find(after)?.supplementHours??0)-(round?.supplementHours??0);
+    if(action==='add'&&delta<=0)fail('该时段已计入日历或已有补录，没有新增有效时间');
+    if(row&&!supplementHours(round,[row],calendar,now))fail('该时段没有可补录的日历外时间');
+    const preview={deltaMinutes:Math.round(delta*60),roundDays:find(after)?.workingDays??null,totalDays:after.workingDays,
+      previousDays:before.workingDays,source:round?.source??null};
+    const token=digest(JSON.stringify({snapshot,actor:actor.id,versionId,itemId,action,id,key,stage,row,reason,evidence,preview}));
+    if(confirmed!==true)return {...preview,previewToken:token};
+    if(previewToken!==token)throw new Denied(409,'预览已失效，请重新预览');
+    if(old)await client.query('UPDATE work_supplements SET revoked_at=clock_timestamp(),revoked_by=$2 WHERE id=$1',[id,actor.id]);
+    const saved=row?(await client.query(`INSERT INTO work_supplements
+      (id,managed_version_id,work_item_id,stage,round_key,starts_at,ends_at,reason,evidence,confirmed_by,replaces)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [randomUUID(),versionId,itemId,stage,key,row.starts_at,row.ends_at,reason.trim(),evidence.trim(),actor.id,id??null])).rows[0]:null;
+    await client.query('INSERT INTO audit_events(actor_id,action,before_value,after_value,reason) VALUES($1,$2,$3,$4,$5)',
+      [actor.id,'work_supplement.'+action,old??null,{versionId,itemId,stage,key,id:id??null,saved,preview,evidence:evidence.trim()},reason.trim()]);
+    return {saved:true,id:saved?.id??id};
   });
 }
 

@@ -1,5 +1,6 @@
 import {dayOf,validDay,calendarHours,durationDays} from './management-engine.mjs';
 
+import {includeSupplements} from './work-supplements.mjs';
 export const actualStages=['development','test'];
 export const roundKey=round=>round.anchors?.[0]??'empty';
 export function actualValue(value){
@@ -71,8 +72,9 @@ export function correctTiming(source,records,options={}){
       if(index===-1)rounds.push(round);else rounds[index]=round;
       corrections.push({...view,pending:false,key:round.key,source:round.source,effective,message:view.conflicts.length?'来源时间有变化，待核对':null});
     }
+    includeSupplements(rounds,stage,options);
     const unknown=!rounds.length||rounds.some(r=>r.hours==null),hours=unknown?null:rounds.reduce((n,r)=>n+r.hours,0);
-    result[stage]={...original,rounds,...(rounds.some(r=>r.dateCorrected)?{dateCorrected:true,durationUnverified:unknown,unknown,hours,workingDays:unknown?null:durationDays(hours),currentWorkingDays:rounds.at(-1).workingDays}:{})};
+    result[stage]={...original,rounds,...(rounds.some(r=>r.dateCorrected||r.supplementHours)?{dateCorrected:rounds.some(r=>r.dateCorrected),durationUnverified:unknown,unknown,hours,workingDays:unknown?null:durationDays(hours),currentWorkingDays:rounds.at(-1).workingDays}:{})};
   }
   return {timing:result,corrections};
 }

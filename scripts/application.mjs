@@ -62,7 +62,7 @@ try {
     await pool.query('GRANT SELECT,INSERT,UPDATE ON tb_sync_jobs,tb_sync_items TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT,UPDATE,DELETE ON management_state,management_rules,calendar_days,status_mappings,function_exemptions TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT ON plan_baselines TO vikingpm_app');
-    await pool.query('GRANT SELECT,INSERT,UPDATE ON actual_time_corrections TO vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT,UPDATE ON actual_time_corrections,work_supplements TO vikingpm_app');
     await pool.query('REVOKE UPDATE,DELETE ON plan_baselines FROM vikingpm_app');
     await pool.query('GRANT SELECT,INSERT,UPDATE ON feedback_sources,executor_identity_mappings,feedback_records,current_feedback,notification_jobs TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT ON notification_attempts TO vikingpm_app');
@@ -86,7 +86,7 @@ try {
     await pool.query('GRANT SELECT,INSERT,UPDATE ON tb_sync_jobs,tb_sync_items TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT,UPDATE,DELETE ON management_state,management_rules,calendar_days,status_mappings,function_exemptions TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT ON plan_baselines TO vikingpm_app');
-    await pool.query('GRANT SELECT,INSERT,UPDATE ON actual_time_corrections TO vikingpm_app');
+    await pool.query('GRANT SELECT,INSERT,UPDATE ON actual_time_corrections,work_supplements TO vikingpm_app');
     await pool.query('REVOKE UPDATE,DELETE ON plan_baselines FROM vikingpm_app');
     await pool.query('GRANT SELECT,INSERT,UPDATE ON feedback_sources,executor_identity_mappings,feedback_records,current_feedback,notification_jobs TO vikingpm_app');
     await pool.query('GRANT SELECT,INSERT ON notification_attempts TO vikingpm_app');
