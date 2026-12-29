@@ -24,11 +24,12 @@ function scroll(cls,label){
   box.setAttribute('aria-label',label);
   return box;
 }
-function detail(cls,description){
+function detail(cls,description,render){
   const b=button(cls,null,()=>{
-    const dialog=el('detail',description,'dialog');
-    dialog.setAttribute('aria-label','阶段信息');
-    dialog.append(button(null,'关闭',()=>dialog.close()));
+    const dialog=el(render?'stage-detail':'detail',render?null:description,'dialog');
+    dialog.setAttribute('aria-label',render?'阶段工单明细':'阶段信息');
+    if(render)render(dialog);
+    else dialog.append(button(null,'关闭',()=>dialog.close()));
     b.closest('.part-page').append(dialog);
     dialog.onclose=()=>dialog.remove();
     dialog.showModal();
@@ -115,7 +116,96 @@ function dayHeader(days,today){
   head.append(el('month-name','人员 / 当前职能'),columns);
   return head;
 }
-function monthly(panel,data,people,empty,month,change){
+function ticketFilter(parent,label,allText,choices,refresh){
+  const field=el('ticket-field',label),menu=el('ticket-menu',null,'details');
+  const summary=el(null,allText,'summary'),options=el('ticket-options');
+  menu.setAttribute('aria-label',label);
+  menu.append(summary,options);
+  field.append(menu);
+  parent.append(field);
+  function option(text){
+    const row=el(null,null,'label'),input=el(null,null,'input');
+    input.type='checkbox';
+    input.checked=true;
+    row.append(input,text);
+    options.append(row);
+    return input;
+  }
+  const all=option('全选'),inputs=new Map();
+  for(const [id,name] of choices)inputs.set(id,option(name));
+  all.disabled=!inputs.size;
+  options.onchange=event=>{
+    if(event.target===all)for(const input of inputs.values())input.checked=all.checked;
+    const count=[...inputs.values()].filter(input=>input.checked).length;
+    all.checked=count===inputs.size;
+    all.indeterminate=count>0&&!all.checked;
+    summary.textContent=all.checked?allText:count?'已选 '+count+' 项':'未选择';
+    refresh();
+  };
+  return id=>inputs.get(id).checked;
+}
+function stageDetail(dialog,p,s,formatTaskNumber){
+  const tickets=s.tickets??[],types=['迭代','核心需求','验收优化','缺陷'];
+  const groups=new Map();
+  for(const ticket of tickets){
+    if(!groups.has(ticket.versionId))groups.set(ticket.versionId,{name:ticket.version||'迭代名称待核',rows:[]});
+    groups.get(ticket.versionId).rows.push(ticket);
+  }
+  const versions=[...groups].sort((a,b)=>b[1].name.localeCompare(a[1].name,'zh',{numeric:true}));
+  for(const [,group] of versions)group.rows.sort((a,b)=>types.indexOf(a.type)-types.indexOf(b.type));
+  const top=el('ticket-top'),heading=el('ticket-heading'),meta=el('ticket-meta');
+  const close=button('ticket-close','×',()=>dialog.close());
+  close.title='关闭';
+  close.setAttribute('aria-label','关闭');
+  heading.append(el(null,'阶段工单明细','h2'),el('ticket-stage',labels[s.stage]+(s.ongoing&&s.stage!=='idle'?'中':''),'span'),close);
+  meta.append(el(null,p.name+' · '+identity(p),'strong'),el(null,'阶段周期　'+s.start+' 至 '+s.end,'span'),
+    el(null,s.partial?'数量待核 · 已核实 '+tickets.length+' 张':'已完成 '+tickets.length+' 张','span'));
+  top.append(heading,meta);
+  const filters=el('ticket-filters'),amount=el('ticket-amount'),box=scroll('ticket-box','阶段工单列表'),columns=el('ticket-columns'),list=el();
+  const versionSelected=ticketFilter(filters,'迭代','全部迭代',versions.map(([id,g])=>[id,g.name]),refresh);
+  const typeSelected=ticketFilter(filters,'工单类型','全部类型',types.map(t=>[t,t]),refresh);
+  amount.setAttribute('aria-live','polite');
+  filters.append(amount);
+  columns.append(el(null,'工单类型　 /　 工单名称','span'),el(null,'工单 ID','span'));
+  box.append(columns,list);
+  dialog.append(top,filters,box);
+  dialog.onclick=event=>{
+    for(const menu of filters.querySelectorAll('details[open]'))if(!menu.contains(event.target))menu.open=false;
+  };
+  dialog.oncancel=event=>{
+    const menu=filters.querySelector('details[open]');
+    if(!menu)return;
+    event.preventDefault();
+    menu.open=false;
+    menu.querySelector('summary').focus();
+  };
+  function refresh(){
+    list.replaceChildren();
+    box.scrollTop=0;
+    let count=0;
+    for(const [id,group] of versions){
+      if(!versionSelected(id))continue;
+      const rows=group.rows.filter(t=>typeSelected(t.type));
+      if(!rows.length)continue;
+      count+=rows.length;
+      const section=el(null,null,'details'),summary=el(null,group.name,'summary');
+      section.open=true;
+      summary.append(el(null,rows.length+' 张','small'));
+      section.append(summary);
+      for(const t of rows){
+        const row=el('ticket-row');
+        row.append(el('ticket-kind kind-'+types.indexOf(t.type),t.type,'span'),el(null,t.title||'名称待核','span'),
+          el('ticket-id',t.key?formatTaskNumber(t.key,t.prefix):t.sourceId,'span'));
+        section.append(row);
+      }
+      list.append(section);
+    }
+    amount.replaceChildren('当前显示 ',el(null,count,'b'),' / '+tickets.length+' 张');
+    if(!count)list.append(el('ticket-empty',tickets.length?'当前筛选条件下暂无工单':s.partial?'暂无已核实工单':'该阶段暂无已完成工单'));
+  }
+  refresh();
+}
+function monthly(panel,data,people,empty,month,change,formatTaskNumber){
   const tools=el('month-controls'),box=scroll('month-table-frame','月度阶段时间带'),sheet=el('month-sheet');
   for(const m of months){
     const b=button('month-button'+(m===month?' active':''),pad(m)+'月',()=>change({month:m}));
@@ -142,7 +232,8 @@ function monthly(panel,data,people,empty,month,change){
       const known=s.stage!=='unknown';
       const desc=[p.name,identity(p),labels[s.stage],s.start+' 至 '+s.end];
       if(known)desc.push(count,'本月 '+s.workdays[month-1]+' 个工作日');
-      const b=detail('segment '+keys[s.stage]+(length<3?' short':''),desc.join(' · '));
+      const b=detail('segment '+keys[s.stage]+(length<3?' short':''),desc.join(' · '),
+        known?dialog=>stageDetail(dialog,p,s,formatTaskNumber):null);
       b.style.left=left*40+2+'px';
       b.style.width=length*40-4+'px';
       b.append(el(null,labels[s.stage]+(known?' · '+s.workdays[month-1]+'天':''),'span'));
@@ -174,7 +265,7 @@ function select(label,options,selected,onchange){
   return field;
 }
 
-export async function renderParticipationPage(view,{api,navigate,filters,cache}){
+export async function renderParticipationPage(view,{api,navigate,filters,cache,formatTaskNumber}){
   const root=el('part-page');
   view.append(root);
   const query=new URLSearchParams(filters);
@@ -237,7 +328,7 @@ export async function renderParticipationPage(view,{api,navigate,filters,cache})
   panel.append(head);
   const people=data.people.filter(p=>(p.enabled||all.checked)&&(!state.position||state.position===p.position));
   const empty=data.people.length?'当前筛选范围暂无人员':'人员配置中暂无人员';
-  if(monthlyMode)monthly(panel,data,people,empty,state.month,change);
+  if(monthlyMode)monthly(panel,data,people,empty,state.month,change,formatTaskNumber);
   else annual(panel,data,people,empty);
   root.append(toolbar,panel);
   const stamp=data.cutoff?new Intl.DateTimeFormat('sv-SE',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Shanghai'}).format(data.cutoff):null;

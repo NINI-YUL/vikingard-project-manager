@@ -1,5 +1,49 @@
 const assert=require('node:assert/strict');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+async function checkDetails(p){
+  const segment=p.locator('.segment').filter({hasText:'13张'});
+  await segment.evaluate(n=>n.closest('.month-table-frame').scrollLeft=n.offsetLeft);
+  await segment.click({position:{x:18,y:12}});
+  const dialog=p.locator('.stage-detail[open]'),menus=dialog.locator('.ticket-menu');
+  const initial=await dialog.boundingBox();
+  const rows=dialog.locator('.ticket-row');
+  async function verify(count){
+    assert.equal(await rows.count(),count);
+    assert.equal(await dialog.locator('.ticket-amount').innerText(),'当前显示 '+count+' / 13 张');
+    assert.deepEqual(await dialog.boundingBox(),initial);
+  }
+  await verify(13);
+  assert.ok(await dialog.locator('.ticket-box').evaluate(n=>n.scrollHeight>n.clientHeight&&n.scrollWidth===n.clientWidth));
+  assert.deepEqual(await dialog.locator('.ticket-kind').allTextContents(),
+    ['迭代','迭代','核心需求','核心需求','验收优化','缺陷','缺陷','迭代','迭代','核心需求','验收优化','缺陷','缺陷']);
+  assert.equal(await dialog.locator('.ticket-id').first().innerText(),'vkt-108201');
+  await dialog.locator('.ticket-box summary').first().click();
+  assert.equal(await dialog.locator('.ticket-row:visible').count(),6);
+  await verify(13);
+  const versions=menus.first(),types=menus.last();
+  await versions.locator('summary').click();
+  await versions.locator('input').last().uncheck();
+  assert.ok(await versions.locator('input').first().evaluate(n=>n.indeterminate));
+  await verify(7);
+  await types.locator('summary').click();
+  assert.equal(await versions.locator('input').first().isVisible(),false);
+  await types.locator('input').first().uncheck();
+  await verify(0);
+  assert.ok(await dialog.locator('.ticket-empty').isVisible());
+  await types.getByLabel('验收优化').check();
+  await types.getByLabel('缺陷').check();
+  await verify(3);
+  await versions.locator('summary').click();
+  await versions.locator('input').last().check();
+  await verify(6);
+  await p.keyboard.press('Escape');
+  await verify(6);
+  await p.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  await segment.press('Enter');
+  await verify(13);
+  await dialog.getByRole('button',{name:'关闭'}).click();
+}
 (async()=>{
   const browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
   try{
@@ -34,6 +78,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
           await p.locator('dialog[open]').waitFor();
           assert.match(await p.locator('dialog').innerText(),/至/);
           await p.keyboard.press('Escape');
+          await checkDetails(p);
         }
       }
     }

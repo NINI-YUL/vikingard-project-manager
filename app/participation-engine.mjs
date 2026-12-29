@@ -78,6 +78,13 @@ export function replay(item,{start,end,calendar,identity,status}){
   return {turns,spans,states,initial:status.get(initial),completed};
 }
 
+function ticketType(item){
+  if(item.type_name==='缺陷')return '缺陷';
+  if(['acceptance','acceptance_task'].includes(item.kind))return '验收优化';
+  if(['professional','test','auxiliary'].includes(item.kind))return '核心需求';
+  return '迭代';
+}
+
 function phase(members,missing){
   const core=members.filter(i=>i.core);
   if(core.some(i=>['developing','processing'].includes(i.state)))return 'development';
@@ -201,7 +208,12 @@ export function participation({people,versions,calendar,year,now}){
         if(t.exit===null)row.counts.delete(key);
         else row.counts.set(key,day(t.exit));
       }
-      if(h.completed)rows.get(h.completed.person).finished.set(key,day(h.completed.at));
+      if(h.completed)rows.get(h.completed.person).finished.set(key,{
+        date:day(h.completed.at),ticket:{
+          versionId:v.id,version:v.name,key:item.visible_key,prefix:v.prefix,
+          title:item.title,type:ticketType(item),sourceId:item.source_task_id
+        }
+      });
     }
     for(const g of groups.values())projectRequirement(g,rows,v);
     const gaps=new Set();
@@ -240,7 +252,12 @@ export function participation({people,versions,calendar,year,now}){
       byDate.set(d,segment);
     }
     for(const d of counts.values())if(byDate.has(d))byDate.get(d).participated++;
-    for(const d of finished.values())if(byDate.has(d))byDate.get(d).completed++;
+    for(const {date,ticket} of finished.values()){
+      const segment=byDate.get(date);
+      if(!segment)continue;
+      (segment.tickets??=[]).push(ticket);
+      segment.completed=segment.tickets.length;
+    }
     for(const d of row.unresolved)if(byDate.has(d))byDate.get(d).partial=true;
     const hours=Array.from({length:12},(_,i)=>totalOutside(spans,year+'-'+String(i+1).padStart(2,'0')));
     const stages=dates.map(({date})=>date>today?'future':days.get(date)??'unknown');

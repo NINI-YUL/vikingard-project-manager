@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {manualFixture} from '../tests/manual-notifications-fixture.mjs';
 import {createApplication} from '../app/server.mjs';
 import {establishSession} from '../app/security.mjs';
-import {syncVersion} from '../app/version-source.mjs';
+import {enrollVersion,syncVersion} from '../app/version-source.mjs';
 import {dayOf} from '../app/management-engine.mjs';
 import {readJson} from '../app/config.mjs';
 
@@ -14,6 +14,9 @@ const app=createApplication(f.pool,{host,port,origin,loginEnabled:true,dingtalk:
 try{
   const source=await f.source.read(),task=source.items[1].sourceTaskId;
   const recent=n=>dayOf(Date.now()-n*86400000)+'T10:00:00+08:00';
+  const previous=await enrollVersion(f.pool,{corpId:'fake',projectId:source.items[0].rawSource.projectId,projectName:'隔离项目',
+    versionId:'f'.repeat(24),versionName:'3.6.1 领地建设',ownerId:f.owner.id,reason:'隔离明细验收'},f.owner.id);
+  await f.pool.query("UPDATE managed_versions SET display_name='3.6.2 冬日庆典' WHERE id=$1",[f.version.id]);
   await f.pool.query('UPDATE managed_versions SET sync_start_at=$1',[recent(390)]);
   await f.pool.query("UPDATE people SET display_name='周宁',position='客户端' WHERE id=$1",[f.people.worker.id]);
   source.activities=[{sourceTaskId:task,activity:{id:'start',boundToObjectId:task,boundToObjectType:'task',creatorId:'tb-worker',
@@ -40,6 +43,23 @@ try{
       clone(source.items[2],String(300+i).padStart(24,'0'),300+i,root));
     for(const [k,ago] of [begin,finish].entries())if(ago)source.activities.push({sourceTaskId:work,activity:{...source.activities[k].activity,id:work+'-'+k,boundToObjectId:work,creatorId:executor,createTime:recent(ago)}});
   }
+  const older={items:[],activities:[],binding:source.binding};
+  for(const [i,batch] of [source,older].entries()){
+    const titles=i?['领地发布准备','建筑升级','优化升级倒计时','修复仓库领取异常','调整领地入口','修复建造队列']:
+      ['庆典发布准备','雪原探险奖励','调整兑换确认弹窗','修复跨日进度','检查资源清单','修复活动红点'];
+    const root=i?'9'.repeat(24):source.items[0].sourceTaskId;
+    if(i)batch.items.push({...source.items[0],sourceTaskId:root,rawSource:{...source.items[0].rawSource,id:root,uniqueId:800}});
+    for(const [j,title] of titles.entries()){
+      const num=108201-i*300+j,id=String(num).padStart(24,'0');
+      batch.items.push({...source.items[1],sourceTaskId:id,title,visibleKey:String(num),functionName:null,
+        typeName:[3,5].includes(j)?'缺陷':'任务',category:j===2?'验收总单':null,parentSourceTaskId:[1,2].includes(j)?root:null,
+        rawSource:{...source.items[1].rawSource,id,uniqueId:num}});
+      for(const {activity} of source.activities.slice(0,2))batch.activities.push({sourceTaskId:id,
+        activity:{...activity,id:id+activity.id,boundToObjectId:id}});
+    }
+  }
+  const prior=await syncVersion(f.pool,previous.id,async()=>older,{actorId:f.owner.id,reason:'隔离旧迭代'});
+  if(prior.status!=='succeeded')throw Error('隔离旧迭代同步失败');
   const second=await syncVersion(f.pool,f.version.id,async()=>source,{actorId:f.owner.id,reason:'隔离完成与调优阶段'});
   if(second.status!=='succeeded')throw Error('隔离阶段同步失败');
   const server=createServer(async(req,res)=>{

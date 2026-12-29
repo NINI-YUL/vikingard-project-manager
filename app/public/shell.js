@@ -2509,7 +2509,7 @@ async function renderParticipation(view,current) {
   const {renderParticipationPage}=await import('./participation-ui.js');
   const actor=state.actor;
   const cache=state.participationCache;
-  await renderParticipationPage(view,{api,navigate,filters:current.filters,cache:cache?.actor===actor?cache:null});
+  await renderParticipationPage(view,{api,navigate,formatTaskNumber,filters:current.filters,cache:cache?.actor===actor?cache:null});
   if(view.participationCache)view.participationCache.actor=actor;
 }
 

@@ -91,10 +91,25 @@ test('跨月连续段保留整段一次计数',()=>{
   const task={...item,source_status_id:'done',events:[change('05T10:00','new','done','A')]};
   const out=participation({...data,now:end,versions:[{...v,end,items:[task]}]});
   assert.deepEqual(out.people[0].segments.map(s=>s.stage),['unknown','idle']);
-  const {workdays,ongoing,...segment}=out.people[0].segments[1];
+  const {workdays,ongoing,tickets,...segment}=out.people[0].segments[1];
+  assert.deepEqual(tickets.map(t=>t.sourceId),['x']);
   assert.deepEqual(segment,{start:'2026-01-05',end:'2026-02-04',stage:'idle',participated:1,completed:1});
   assert.equal(ongoing,true);
   assert.equal(workdays[0]+workdays[1],out.people[0].annual.idle);
+});
+test('阶段明细按来源去重，独立缺陷与测试缺陷同类，按任务树区分验收与优化',()=>{
+  const tree=[
+    ['需求'],['子需求',0],['测试任务',0],['任务',0],['任务',0,'验收总单'],['任务',4],
+    ['优化需求总单'],['优化需求',6],['任务',7],['任务'],['缺陷'],['缺陷',2]
+  ];
+  const items=tree.map(([type_name,parent,category],i)=>({...item,type_name,category,
+    source_task_id:String(i),parent_source_task_id:parent==null?null:String(parent),
+    title:'工单'+i,visible_key:String(i),source_status_id:'done',events:[change('05T10:00','new','done','A')]}));
+  const version={...v,items,name:'版本一',prefix:'TB'};
+  const result=participation({...data,versions:[version,{...version,id:'v2',items:structuredClone(items)}]});
+  const tickets=result.people[0].segments.flatMap(s=>s.tickets??[]);
+  assert.deepEqual(tickets.map(t=>t.type),['核心需求','核心需求','核心需求','验收优化','验收优化','迭代','迭代','迭代','缺陷','缺陷']);
+  assert.deepEqual(tickets[0],{versionId:'v',version:'版本一',prefix:'TB',title:'工单1',type:'核心需求',key:'1',sourceId:'1'});
 });
 test('闰年保留周末日期，特殊工作日计入，假日排除，跨年只显示整段计数',()=>{
   const start=Date.parse('2023-12-27T09:00+08:00'),end=Date.parse('2024-03-01T10:00+08:00');
@@ -159,5 +174,21 @@ test('隔离库查看权限与只读统计',{skip:!process.env.VIKINGPM_TEST_CON
     assert.equal(out.people[0].stages[0],'unknown');
     assert.equal((await readParticipation(pool,viewer,'other',null)).people.length,0);
     await assert.rejects(readParticipation(pool,viewer,'fake','invalid'),{status:400});
+    const {id,source_project_id:project}=(await pool.query('SELECT id,source_project_id FROM managed_versions')).rows[0];
+    await pool.query("INSERT INTO executor_identity_mappings(source_project_id,executor_source_id,person_id,confirmed_by) VALUES($1,'A',$2,$2)",[project,owner.id]);
+    const snapshot={version:{source_project_id:project,sync_start_at:new Date(v.start),last_success_at:new Date(v.end)},
+      mappings:[...v.status].map(([status_id,semantic])=>({status_id,semantic,recovery:'verified'})),
+      items:[{...item,id,source_status_id:'done',history_status:'visible_read',source_presence:'current',last_synced_at:new Date(at('06T10:00'))}]};
+    for(const e of [change('05T10:00','new','done','A'),change('07T10:00','done','dev','A')]){
+      await pool.query(`INSERT INTO source_activities(source_project_id,source_task_id,source_activity_id,revision_hash,action,occurred_at,fetched_at,raw_source)
+        VALUES($1,'x',$2,'rev',$3,$4,$4,$5)`,[project,String(e.at),e.action,new Date(e.at),{creatorId:'A',content:e.content}]);
+    }
+    await pool.query(`INSERT INTO version_closures(managed_version_id,outcome,actual_release_day,closed_at,closed_by,evidence)
+      VALUES($1,'release','2026-01-09',$2,$3,$4)`,[id,new Date(v.end),owner.id,{snapshot}]);
+    const completed=async()=>(await readParticipation(pool,viewer,'fake','2026',new Date(v.end))).people
+      .find(p=>p.id===owner.id).segments.reduce((n,s)=>n+s.completed,0);
+    assert.equal(await completed(),1,'旧版留档只认最后同步前的交付');
+    await pool.query('UPDATE version_closures SET evidence=$1',[{snapshot,historySchema:2}]);
+    assert.equal(await completed(),0,'新版缺失证明时不回退到旧版推断');
   }finally{await pool.end();await setup.query('DROP SCHEMA '+schema+' CASCADE');await setup.end();}
 });
