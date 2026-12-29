@@ -597,7 +597,7 @@ export function parseHash(raw = '') {
   if (parts[0] === 'requirements') return { ...base, name: 'requirements' };
   if (parts[0] === 'people') return { ...base, name: 'people' };
   if (parts[0] === 'anomalies') return { ...base, name: 'anomalies', kind: query.get('kind') || '', from: query.get('from') || '', to: query.get('to') || '' };
-  if (parts[0] === 'participation') return { ...base, name: 'participation' };
+  if (parts[0] === 'participation') return { ...base, name: 'participation', filters: query.toString() };
   if (parts[0] === 'config') return { ...base, name: 'config' };
   if (parts[0] === 'history') return { ...base, name: 'history', versionId: parts[1] || null, requirementId: parts[2] || null, year: query.get('year') || '', sort: query.get('sort') || 'release-desc' };
   return { ...base, name: 'notFound' };
@@ -662,6 +662,7 @@ function syncVersionSelect(route) {
 async function route() {
   if (!state.actor) return;
   const current = parseHash(location.hash);
+  if(current.name!=='participation')state.participationCache=null;
   const taskContext = state.versionTaskContext;
   if (current.name === 'versionDetail' && taskContext && current.versionId === taskContext.version.id && current.offset === taskContext.current.offset && current.taskId !== taskContext.current.taskId) {
     taskContext.current = current;
@@ -699,6 +700,11 @@ async function route() {
     content.replaceChildren(errorCard(error.message ?? '页面读取失败', () => route()));
   }
   if (!state.actor || revision !== state.routeRevision) return;
+  if(current.name==='participation'){
+    state.participationCache=content.participationCache;
+    setTitle('人力参与度看板',content.participationSubtitle);
+    if(content.participationHash)document.querySelector('[data-route="participation"]').href=content.participationHash;
+  }
   if (content !== view) { view.replaceChildren(...content.childNodes); view.restoreHistoryState = content.restoreHistoryState; }
   const requirementPicker = view.querySelector('.requirement-picker');
   if (requirementPicker) {
@@ -725,7 +731,7 @@ async function renderRoute(current, view, revision) {
   if (current.name === 'requirements') return renderRequirements(current, view);
   if (current.name === 'people') return renderPeople(current, view);
   if (current.name === 'anomalies') return renderAnomalies(current, view);
-  if (current.name === 'participation') return renderParticipation(view);
+  if (current.name === 'participation') return renderParticipation(view,current);
   if (current.name === 'config') return renderConfig(view, current);
   if (current.name === 'history') return renderHistory(view, current);
   setTitle('页面不存在', '请从左侧导航重新选择');
@@ -2498,16 +2504,13 @@ function placeholderPage(view, title, sub, heading, paragraphs, bullets, actions
   view.replaceChildren(box);
 }
 
-function renderParticipation(view) {
-  placeholderPage(
-    view,
-    '人力参与度',
-    'P11 正式人力参与度后端尚未接入；不展示演示图表或虚构统计',
-    '人力参与度待后续批次接入',
-    ['本批只交付正式页面壳、真实版本列表和任务下钻。年度开发、调优、空闲色带、未知斜纹与统计口径仍归 P11。'],
-    ['不把演示数据作为正式结果。', '不根据人员详情访问自动授予后台权限。', '人员参与度需要独立后端计算与验收。'],
-    [['打开功能验收', '/acceptance', true], ['查看版本任务', '#/versions', false]]
-  );
+async function renderParticipation(view,current) {
+  setTitle('人力参与度看板','正在读取参与度数据…');
+  const {renderParticipationPage}=await import('./participation-ui.js');
+  const actor=state.actor;
+  const cache=state.participationCache;
+  await renderParticipationPage(view,{api,navigate,filters:current.filters,cache:cache?.actor===actor?cache:null});
+  if(view.participationCache)view.participationCache.actor=actor;
 }
 
 async function renderConfig(view, current) {
@@ -2974,6 +2977,7 @@ function showLogin(message) {
   state.taskDrawer = null;
   state.versionTaskContext = null;
   state.actor = null;
+  state.participationCache=null;
   state.personnel = new Map();
   state.anomalies = null;
   $('boot').hidden = true;
