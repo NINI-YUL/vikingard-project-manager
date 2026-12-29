@@ -146,6 +146,7 @@ function ticketFilter(parent,label,allText,choices,refresh){
 }
 function stageDetail(dialog,p,s,formatTaskNumber){
   const tickets=s.tickets??[],types=['迭代','核心需求','验收优化','缺陷'];
+  const typeLabel=type=>type==='迭代'?'版本优化':type;
   const groups=new Map();
   for(const ticket of tickets){
     if(!groups.has(ticket.versionId))groups.set(ticket.versionId,{name:ticket.version||'迭代名称待核',rows:[]});
@@ -163,7 +164,7 @@ function stageDetail(dialog,p,s,formatTaskNumber){
   top.append(heading,meta);
   const filters=el('ticket-filters'),amount=el('ticket-amount'),box=scroll('ticket-box','阶段工单列表'),columns=el('ticket-columns'),list=el();
   const versionSelected=ticketFilter(filters,'迭代','全部迭代',versions.map(([id,g])=>[id,g.name]),refresh);
-  const typeSelected=ticketFilter(filters,'工单类型','全部类型',types.map(t=>[t,t]),refresh);
+  const typeSelected=ticketFilter(filters,'工单类型','全部类型',types.map(t=>[t,typeLabel(t)]),refresh);
   amount.setAttribute('aria-live','polite');
   filters.append(amount);
   columns.append(el(null,'工单类型　 /　 工单名称','span'),el(null,'工单 ID','span'));
@@ -194,7 +195,7 @@ function stageDetail(dialog,p,s,formatTaskNumber){
       section.append(summary);
       for(const t of rows){
         const row=el('ticket-row');
-        row.append(el('ticket-kind kind-'+types.indexOf(t.type),t.type,'span'),el(null,t.title||'名称待核','span'),
+        row.append(el('ticket-kind kind-'+types.indexOf(t.type),typeLabel(t.type),'span'),el(null,t.title||'名称待核','span'),
           el('ticket-id',t.key?formatTaskNumber(t.key,t.prefix):t.sourceId,'span'));
         section.append(row);
       }

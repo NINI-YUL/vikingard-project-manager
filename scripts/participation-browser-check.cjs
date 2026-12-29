@@ -15,7 +15,7 @@ async function checkDetails(p){
   await verify(13);
   assert.ok(await dialog.locator('.ticket-box').evaluate(n=>n.scrollHeight>n.clientHeight&&n.scrollWidth===n.clientWidth));
   assert.deepEqual(await dialog.locator('.ticket-kind').allTextContents(),
-    ['迭代','迭代','核心需求','核心需求','验收优化','缺陷','缺陷','迭代','迭代','核心需求','验收优化','缺陷','缺陷']);
+    ['版本优化','版本优化','核心需求','核心需求','验收优化','缺陷','缺陷','版本优化','版本优化','核心需求','验收优化','缺陷','缺陷']);
   assert.equal(await dialog.locator('.ticket-id').first().innerText(),'vkt-108201');
   await dialog.locator('.ticket-box summary').first().click();
   assert.equal(await dialog.locator('.ticket-row:visible').count(),6);
@@ -30,6 +30,10 @@ async function checkDetails(p){
   await types.locator('input').first().uncheck();
   await verify(0);
   assert.ok(await dialog.locator('.ticket-empty').isVisible());
+  await types.getByLabel('版本优化').check();
+  await verify(2);
+  assert.deepEqual(await rows.locator('.ticket-kind').allTextContents(),['版本优化','版本优化']);
+  await types.getByLabel('版本优化').uncheck();
   await types.getByLabel('验收优化').check();
   await types.getByLabel('缺陷').check();
   await verify(3);
