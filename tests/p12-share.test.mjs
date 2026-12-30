@@ -8,7 +8,9 @@ import {createServer} from 'node:http';
 import {readJson,validateConfig} from '../app/config.mjs';
 import {createApplication} from '../app/server.mjs';
 import {ready} from '../scripts/host.mjs';
-import {runNightly} from '../nightly.mjs';
+import {runNightly,pruneScheduled} from '../nightly.mjs';
+import {existsSync,utimesSync} from 'node:fs';
+import {checksum} from '../scripts/backup-to-share.mjs';
 
 const sample=readJson(fileURLToPath(new URL('../app/config.example.json',import.meta.url)));
 const config={...sample,host:'192.168.71.3',port:4510,origin:'http://192.168.71.3:4510',
@@ -51,10 +53,42 @@ test('定时备份检查主机、维护标志和恢复报告，失败不回显�
   writeFileSync(join(dir,'app','enabled'),'');
   const report={restoreVerified:true,exactSnapshotRowsMatched:true,restoreDatabaseRetained:false,
     tables:{schema_migrations:{}},tablesVerified:1,bytes:42,sha256:'a'.repeat(64),backupFile:'sample.dump'};
-  runNightly(dir,dir,machine,()=>JSON.stringify(report));
+  runNightly(dir,dir,machine.toUpperCase(),()=>JSON.stringify(report));
   assert.equal(state(),'success');
   for(const run of [()=>JSON.stringify({...report,restoreDatabaseRetained:true}),()=>{throw Error('private');}]){
     assert.throws(()=>runNightly(dir,dir,machine,run),/备份未完成/);
     assert.equal(state(),'failed');
   }
+});
+
+test('60 天仅清理过期且完整的自动备份和清单',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'p12-expire-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const now=Date.UTC(2026,11,30);
+  function pair(days,id,scheduledInvocation=true){
+    const date=new Date(now-days*86400000);
+    const stem='vikingpm-'+date.toISOString().replace(/[-:]|\.000/g,'')+'-00000'+id;
+    const backupFile=stem+'.dump',dump=join(dir,backupFile),manifest=join(dir,stem+'.json');
+    writeFileSync(dump,'abc');
+    writeFileSync(manifest,JSON.stringify({backupFile,sourceDatabase:'vikingpm',restoreDatabaseRetained:false,
+      restoreVerified:true,exactSnapshotRowsMatched:true,tables:{schema_migrations:{}},scheduledInvocation,
+      bytes:3,sha256:checksum(dump),createdAt:date.toISOString()}));
+    for(const f of [dump,manifest])utimesSync(f,date,date);
+    return {backupFile,dump,manifest,date};
+  }
+  const old=pair(61,1),boundary=pair(60,2),manual=pair(100,3,false),current=pair(62,4);
+  for (const name of ['app','logs','backup-staging']) mkdirSync(join(dir,name));
+  writeFileSync(join(dir,'app','enabled'),'');
+  assert.throws(()=>runNightly(dir,dir,hostname(),()=>{throw Error('backup failed');},60));
+  assert.ok(existsSync(old.dump) && existsSync(old.manifest));
+  assert.equal(pruneScheduled(dir,current.backupFile,now),1);
+  for(const p of [old,boundary,manual,current]){
+    assert.equal(existsSync(p.dump),p!==old);
+    assert.equal(existsSync(p.manifest),p!==old);
+  }
+  const bad=pair(65,5);
+  writeFileSync(bad.dump,'xyz');
+  utimesSync(bad.dump,bad.date,bad.date);
+  assert.throws(()=>pruneScheduled(dir,current.backupFile,now));
+  assert.ok(existsSync(bad.dump)&&existsSync(bad.manifest));
 });
