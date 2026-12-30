@@ -73,6 +73,10 @@ try {
   server.listen(config.port,config.host,() => {console.log(`VikingPM P07 已启动；登录${config.loginEnabled ? '已启用' : '未启用'}`);worker?.start();historyWorker?.start();});
   const stop = () => { void worker?.stop();void historyWorker?.stop();server.close(() => pool.end().then(() => process.exit(0))); setTimeout(() => process.exit(1),10000).unref(); };
   process.on('SIGTERM',stop); process.on('SIGINT',stop);
+  if (process.send) {
+    process.on('message', message => { if (message === 'shutdown') stop(); });
+    process.once('disconnect', stop);
+  }
 } catch {
   console.error('应用启动失败，请检查外部配置、数据库及迁移状态');
   await pool?.end().catch(() => {}); process.exitCode = 1;
