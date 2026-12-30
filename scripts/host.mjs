@@ -4,6 +4,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {appendFileSync,existsSync,renameSync,statSync,readFileSync} from 'node:fs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createServer} from 'node:net';
+import {get as httpsGet} from 'node:https';
 import {loadConfig} from '../app/config.mjs';
 
 export function record(file,event,limit=1024*1024) {
@@ -20,11 +21,31 @@ export function retryDelay(failures) {
   return [0,60000,120000,300000][failures] ?? null;
 }
 
-async function portFree(port){
+async function portFree(port,host='127.0.0.1'){
   const server=createServer();
   return new Promise(resolve=>{
     server.once('error',()=>resolve(false));
-    server.listen(port,'127.0.0.1',()=>server.close(()=>resolve(true)));
+    server.listen(port,host,()=>server.close(()=>resolve(true)));
+  });
+}
+
+export async function ready(config){
+  const url=config.origin+'/healthz';
+  const signal=AbortSignal.timeout(4000);
+  if(url.startsWith('http:')){
+    const response=await fetch(url,{signal,redirect:'error'});
+    return response.status===200 && (await response.json()).status==='ready';
+  }
+  return new Promise((resolve,reject)=>{
+    httpsGet(url,{signal,ca:readFileSync(config.tls.certPath)},res=>{
+      let body='';
+      res.on('error',reject);
+      res.on('data',chunk=>body+=chunk);
+      res.on('end',()=>{
+        try{resolve(res.statusCode===200 && JSON.parse(body).status==='ready');}
+        catch{resolve(false);}
+      });
+    }).on('error',reject);
   });
 }
 
@@ -36,7 +57,7 @@ export async function supervise(home){
   const data=join(home,'data','postgres');
   const configPath=join(home,'security','application.json');
   const config=loadConfig(configPath);
-  if(config.host!=='127.0.0.1'||config.origin!=='http://127.0.0.1:'+config.port)throw Error();
+  if(!config.lan && (config.host!=='127.0.0.1'||config.origin!=='http://127.0.0.1:'+config.port))throw Error();
   // On Windows the database can keep pg_ctl's pipes open after pg_ctl exits.
   const ctl=(action,...args)=>new Promise((resolve,reject)=>{
     const job=spawn(join(home,'runtime','pgsql','bin','pg_ctl.exe'),
@@ -67,7 +88,7 @@ export async function supervise(home){
       try{
         await database();
         if(!child){
-          if(!await portFree(config.port)) {log('application port occupied');retry();continue;}
+          if(!await portFree(config.port,config.host)) {log('application port occupied');retry();continue;}
           if(!enabled())break;
           if(JSON.stringify(loadConfig(configPath))!==JSON.stringify(config))throw Error();
           child=spawn(process.execPath,[fileURLToPath(new URL('../app/main.mjs',import.meta.url))],{
@@ -84,8 +105,7 @@ export async function supervise(home){
           log('application started pid='+child.pid);
         }
         await wait(2000);
-        const response=await fetch(config.origin+'/healthz',{signal:AbortSignal.timeout(4000),redirect:'error'});
-        if(!response.ok||(await response.json()).status!=='ready'||!child)throw Error();
+        if(!await ready(config)||!child)throw Error();
         if(!healthy)log('ready');
         if(++healthy>=3)failures=0;
         misses=0;

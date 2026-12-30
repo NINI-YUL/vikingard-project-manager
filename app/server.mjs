@@ -285,6 +285,12 @@ export function createApplication(pool,config,{ loginResolver, source, feedbackR
     }
   };
   const server = config.origin.startsWith('https:') ? httpsServer({cert:readFileSync(config.tls.certPath),key:readFileSync(config.tls.keyPath)},handle) : httpServer(handle);
+  if (config.lan?.sameSubnet24) {
+    const prefix = config.host.slice(0, config.host.lastIndexOf('.') + 1);
+    server.prependListener('connection', socket => {
+      if (!socket.remoteAddress?.startsWith(prefix)) socket.destroy();
+    });
+  }
   server.requestTimeout = 20000;
   server.headersTimeout = 15000;
   server.maxHeadersCount = 50;

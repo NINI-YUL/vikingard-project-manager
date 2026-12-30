@@ -4,7 +4,7 @@ $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = $OutputEncoding
 $TaskRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if($HomeDir){
-    if(!$BackupDir -or ![IO.Path]::IsPathFullyQualified($HomeDir)){exit 1}
+    if(!$BackupDir -or $HomeDir -notmatch '^[A-Za-z]:[\\/]'){exit 1}
     if(!(Test-Path -LiteralPath (Join-Path $HomeDir 'app\enabled'))){exit 0}
     $env:VIKINGPM_HOME=$HomeDir
     $env:VIKINGPM_BACKUP_DIR=$BackupDir
@@ -31,7 +31,7 @@ try {
     $Report = Get-Content -LiteralPath $OutputPath -Raw | ConvertFrom-Json
     if (-not $Report.restoreVerified -or -not $Report.exactSnapshotRowsMatched -or $Report.restoreDatabaseRetained -ne $false) { throw 'Verification incomplete' }
     @{ state = 'success'; startedAt = $StartedAt; finishedAt = [DateTimeOffset]::Now.ToString('o'); backupFile = $Report.backupFile; sharedFile = $Report.sharedFile; sha256 = $Report.sha256 } | ConvertTo-Json | Set-Content -LiteralPath $StatusPath -Encoding UTF8
-    Write-Output '备份及恢复验证成功，已复制到公司共享目录。'
+    Write-Output '备份及恢复验证成功，已复制到指定备份目录。'
 } catch {
     if ($Locked) {
         @{ state = 'failed'; startedAt = $StartedAt; finishedAt = [DateTimeOffset]::Now.ToString('o'); message = '备份未完成，请检查数据库、共享盘连接和固定错误日志；既有备份保留。' } | ConvertTo-Json | Set-Content -LiteralPath $StatusPath -Encoding UTF8
