@@ -3,7 +3,10 @@ import { readdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 export const digest = value => createHash('sha256').update(value).digest('hex');
 export function poolFor(database) {
-  return new pg.Pool({ ...database, max: 5, connectionTimeoutMillis: 5000, idleTimeoutMillis: 10000, statement_timeout: 10000 });
+  const pool = new pg.Pool({ ...database, max: 5, connectionTimeoutMillis: 5000, idleTimeoutMillis: 10000, statement_timeout: 10000 });
+  // pg 已移除断开的空闲连接。未监听的 error 会终止整个进程。
+  pool.on('error', () => console.error('数据库空闲连接已断开，后续查询将重新连接'));
+  return pool;
 }
 export async function transaction(pool, work) {
   const client = await pool.connect();

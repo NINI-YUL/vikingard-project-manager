@@ -3,20 +3,29 @@ import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { loadConfig, readJson } from '../app/config.mjs';
 import { poolFor, migrate } from '../app/database.mjs';
 import { bootstrap } from '../app/security.mjs';
-const directory = 'F:/VikingPM/security/';
+import {join,isAbsolute} from 'node:path';
+import {checkCluster,verifiedDump,restoreNew} from './backup-to-share.mjs';
+const home = process.env.VIKINGPM_HOME ?? 'F:/VikingPM';
+const directory = join(home,'security')+'/';
 const appPath = directory+'application.json', migrationPath = directory+'migration.json';
 const command = process.argv[2];
 let pool; let stage = 'prepare';
 try {
-  if (command === 'provision') {
+  if (!isAbsolute(home)) throw new Error();
+  if (command === 'provision' || command === 'restore-new') {
+    const restoring = command === 'restore-new';
+    if (restoring) {
+      if (!process.env.VIKINGPM_HOME || existsSync(join(home,'app','enabled'))) throw new Error();
+      verifiedDump(process.argv[3],process.argv[4]);
+    }
     // Fixed local administrator password path; never accept credential contents as a command argument.
     const password = readFileSync(directory+'postgres-admin.password','utf8').trim();
     pool = poolFor({host:'127.0.0.1',port:55432,user:'vikingpm_admin',database:'postgres',password});
     stage = 'connect-admin';
-    await pool.query('SELECT 1');
+    await checkCluster(pool);
     stage = 'external-config';
     const appExists = existsSync(appPath), migrationExists = existsSync(migrationPath);
-    if (appExists !== migrationExists) throw new Error();
+    if (appExists !== migrationExists || (restoring && appExists)) throw new Error();
     let app, migration;
     if (!appExists) {
       const objects = await pool.query("SELECT datname AS name FROM pg_database WHERE datname='vikingpm' UNION ALL SELECT rolname FROM pg_roles WHERE rolname IN ('vikingpm_app','vikingpm_migrator')");
@@ -25,7 +34,7 @@ try {
       app = {host:'127.0.0.1',port:4310,origin:'http://127.0.0.1:4310',loginEnabled:false,dingtalk:{corpId:'',envPath:process.env.LOCALAPPDATA+'/VikingPM/dingtalk.env'},database:{...database,user:'vikingpm_app',password:randomBytes(36).toString('base64url')}};
       migration = {...database,user:'vikingpm_migrator',password:randomBytes(36).toString('base64url')};
       writeFileSync(migrationPath,JSON.stringify(migration,null,2),{flag:'wx'});
-      writeFileSync(appPath,JSON.stringify(app,null,2),{flag:'wx'});
+      if (!restoring) writeFileSync(appPath,JSON.stringify(app,null,2),{flag:'wx'});
     } else { app = loadConfig(appPath); migration = readJson(migrationPath); }
     if (migration.user !== 'vikingpm_migrator' || migration.database !== 'vikingpm' || migration.host !== '127.0.0.1' || migration.port !== 55432 || !/^[A-Za-z0-9_-]{48}$/.test(migration.password) || !/^[A-Za-z0-9_-]{48}$/.test(app.database.password)) throw new Error();
     stage = 'roles';
@@ -39,6 +48,12 @@ try {
       }
     }
     stage = 'database';
+    if (restoring) {
+      stage = 'restore-new';
+      await restoreNew(pool,password,process.argv[3],process.argv[4]);
+      writeFileSync(appPath,JSON.stringify(app,null,2),{flag:'wx'});
+      console.log('新库恢复和逐表核对完成，登录仍关闭');
+    } else {
     if (!(await pool.query("SELECT 1 FROM pg_database WHERE datname='vikingpm'")).rowCount) await pool.query('CREATE DATABASE vikingpm OWNER vikingpm_migrator');
     await pool.query('REVOKE ALL ON DATABASE vikingpm FROM PUBLIC');
     await pool.query('GRANT CONNECT ON DATABASE vikingpm TO vikingpm_app');
@@ -72,6 +87,7 @@ try {
     await pool.query('GRANT SELECT,INSERT ON source_activities,source_observations TO vikingpm_app');
     await pool.query('REVOKE UPDATE,DELETE ON source_activities,source_observations FROM vikingpm_app');
     console.log(`业务库已准备；新增迁移 ${count}；登录未自动启用`);
+    }
   } else if (command === 'migrate') {
     const config = readJson(migrationPath);
     if (config.database !== 'vikingpm' || config.user !== 'vikingpm_migrator' || config.host !== '127.0.0.1' || config.port !== 55432) throw new Error();
